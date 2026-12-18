@@ -1208,3 +1208,9 @@
   .m3-riddle-card { flex-direction: column; }
   .m3-riddle-thumb-btn { width: 100%; height: 160px; }
 }
+
+/* ---------- Riddlemaster Image Popup (Main Document) ---------- */
+#riddleimage img { cursor: zoom-in; }
+.hv-riddle-popup-scrim { position: fixed; inset: 0; z-index: 2147483120; display: flex; padding: 20px; overflow: auto; background: rgba(0, 0, 0, 0.78); box-sizing: border-box; }
+.hv-riddle-popup-img { display: block; width: 1200px !important; max-width: calc(100vw - 40px) !important; height: auto !important; margin: auto; cursor: zoom-out !important; }
+/* ---------- End Riddlemaster Image Popup ---------- */

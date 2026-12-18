@@ -420,6 +420,7 @@
     'riddleLogs.refreshed': '已同步最新小馬答題記錄',
     'riddleLogs.empty': '近 3 日內尚無符合篩選條件的小馬答題記錄',
     'riddleLogs.lightbox.title': '小馬答題圖片檢視',
+    'riddlePopup.zoomHint': '點擊放大檢視 (1200px)',
 
     // 系統通知內容
     'notify.riddle.title': '【緊急】小馬答題出現！',
@@ -2674,6 +2675,85 @@
   // 11. RIDDLEMASTER SERVICE (戰鬥頁面獨立偵測執行緒 + 警報 + 通知 + 自動提交)
   // ============================================================================
 
+  // 小馬圖片點擊 Popup 放大元件（直接搬移既有 <img> 節點＋等尺寸佔位，零額外網路請求）
+  class RiddleImagePopup {
+    constructor() {
+      this.overlay = null;
+      this.img = null;
+      this.parent = null;
+      this.placeholder = null;
+      this._onKeyDown = (e) => {
+        if (e.key === 'Escape' && this.overlay) {
+          e.preventDefault();
+          this.close();
+        }
+      };
+    }
+
+    ensureStyle() {
+      if (document.getElementById('hv-er-riddle-popup-style')) return;
+      const css = loadM3Styles();
+      const match = css.match(/\/\*\s*-+\s*Riddlemaster Image Popup[\s\S]*?End Riddlemaster Image Popup\s*-+\s*\*\//);
+      if (!match) return;
+      const style = document.createElement('style');
+      style.id = 'hv-er-riddle-popup-style';
+      style.textContent = match[0];
+      (document.head || document.documentElement).appendChild(style);
+    }
+
+    open(imgEl) {
+      if (!imgEl || this.overlay) return;
+      this.ensureStyle();
+      const rect = imgEl.getBoundingClientRect();
+      this.img = imgEl;
+      this.parent = imgEl.parentNode;
+
+      const ph = document.createElement('div');
+      ph.style.cssText = `display:inline-block;width:${rect.width}px;height:${rect.height}px`;
+      this.placeholder = ph;
+      this.parent?.replaceChild(ph, imgEl);
+
+      const scrim = document.createElement('div');
+      scrim.className = 'hv-riddle-popup-scrim';
+      scrim.setAttribute('role', 'dialog');
+      scrim.setAttribute('aria-modal', 'true');
+      scrim.onclick = () => this.close();
+
+      imgEl.classList.add('hv-riddle-popup-img');
+      scrim.appendChild(imgEl);
+      this.overlay = scrim;
+      document.body.appendChild(scrim);
+      window.addEventListener('keydown', this._onKeyDown);
+    }
+
+    close() {
+      if (!this.overlay) return;
+      window.removeEventListener('keydown', this._onKeyDown);
+      if (this.img && this.parent) {
+        this.img.classList.remove('hv-riddle-popup-img');
+        if (this.placeholder?.parentNode === this.parent) {
+          this.parent.replaceChild(this.img, this.placeholder);
+        } else {
+          this.parent.appendChild(this.img);
+        }
+      }
+      this.overlay.remove();
+      this.overlay = this.img = this.parent = this.placeholder = null;
+    }
+
+    bind(imgEl) {
+      if (!imgEl || imgEl.dataset.hvErPopupBound === '1') return;
+      this.ensureStyle();
+      imgEl.dataset.hvErPopupBound = '1';
+      imgEl.title = t('riddlePopup.zoomHint');
+      imgEl.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.overlay ? this.close() : this.open(imgEl);
+      });
+    }
+  }
+
   class RiddleService {
     constructor(storage, getOption, audioAlarm, onStateChange) {
       this.storage = storage;
@@ -2682,6 +2762,7 @@
       this.onStateChange = onStateChange;
 
       this.heartbeat = null;
+      this.imagePopup = new RiddleImagePopup();
       this.riddleActive = false;
       this.riddleSubmitted = false;
       this.submittedSignature = null;
@@ -2755,7 +2836,7 @@
       if (this.watching) return true;
 
       this.watching = true;
-      this._injectRiddleImageHelperStyle();
+      this.imagePopup.ensureStyle();
 
       // 1) 啟動獨立 Web Worker 心跳執行緒（不受主執行緒背景分頁節流影響）
       this.heartbeat = new WorkerHeartbeat(TIME.RIDDLE_WATCH_INTERVAL, () => {
@@ -2775,26 +2856,11 @@
         this.heartbeat.stop();
         this.heartbeat = null;
       }
+      this.imagePopup.close();
       if (this.riddleActive) {
         this._onRiddleEnded();
       }
       this._emitState();
-    }
-
-    _injectRiddleImageHelperStyle() {
-      if (document.getElementById('hv-er-riddle-img-style')) return;
-      const style = document.createElement('style');
-      style.id = 'hv-er-riddle-img-style';
-      style.textContent = '#riddleimage img, #riddlemaster img[src*="riddlemaster"], img[src*="riddlemaster"] { width: 1200px; max-width: 100%; height: auto; }';
-      (document.head || document.documentElement).appendChild(style);
-    }
-
-    _applyRiddleImageDisplaySize(imgEl) {
-      if (!imgEl || !imgEl.style || imgEl.dataset.hvErSized === '1') return;
-      imgEl.style.width = '1200px';
-      imgEl.style.maxWidth = '100%';
-      imgEl.style.height = 'auto';
-      imgEl.dataset.hvErSized = '1';
     }
 
     _getRiddleSignature(doc = document) {
@@ -3121,7 +3187,7 @@
       const battleCtx = BattleContextTracker.resolveBattleContext(document, window.location);
       const { options, selectedOptions } = this._extractRiddleOptions(document);
       const imgEl = DomFinder.findRiddleImage(document);
-      if (imgEl) this._applyRiddleImageDisplaySize(imgEl);
+      if (imgEl) this.imagePopup.bind(imgEl);
       const imgSrc = this._getImgSrc(imgEl);
 
       // 若同一場小馬答題已於資料庫中存在（例如獨立彈窗或重整頁面），沿用既有 ID 進行合併更新
@@ -3202,7 +3268,7 @@
 
       if (!this.imgCaptureStarted && this.activeRecordId) {
         const imgEl = DomFinder.findRiddleImage(document);
-        if (imgEl) this._applyRiddleImageDisplaySize(imgEl);
+        if (imgEl) this.imagePopup.bind(imgEl);
         if (imgEl && this._getImgSrc(imgEl)) {
           this._captureAndSaveImage(imgEl, this.activeRecordId, this.activeSignature);
         }
@@ -3243,6 +3309,7 @@
       this.activeSignature = null;
       this.remainingSec = null;
       this.inlineTimingCache = null;
+      this.imagePopup.close();
       this.audioAlarm.stop();
       if (this.originalTitle) {
         document.title = this.originalTitle;
