@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [HV] 遭遇戰與小馬答題助手
 // @description  HentaiVerse 自動遭遇戰與小馬答題偵測腳本（Flutter + M3）
-// @version      3.3.0
+// @version      1.2.2
 // @namespace    https://github.com/sabpprook/
 // @include      http*://hentaiverse.org/*
 // @include      http*://alt.hentaiverse.org/*
@@ -33,7 +33,7 @@
   // 1. HOISTED CONSTANTS (提前定義所有常數，避免 TDZ 與異常呼叫)
   // ============================================================================
 
-  const SCRIPT_VERSION = '3.3.0';
+  const SCRIPT_VERSION = '1.2.2';
   const SCRIPT_PREFIX = 'HV-ER';
 
   const TIME = Object.freeze({
@@ -69,7 +69,6 @@
     DRAG_THRESHOLD_PX: 5,
     VIEWPORT_PADDING_PX: 8,
     MAX_LOG_DISPLAY: 120,
-    MAX_RIDDLE_IMAGE_BYTES: 240 * 1024,
   });
 
   const RIDDLE_PONIES = Object.freeze(['aj', 'fs', 'pp', 'ra', 'rd', 'ts']);
@@ -101,7 +100,6 @@
     NAVBAR: '#navbar, [id*="navbar"], a[href*="?s=Character"], a[href*="?s=Battle&ss=ar"]',
     PAGE_SHELL: '#csp, #mainpane, #pane_vitals, #battle_main, #riddlemaster, #riddleform',
     BATTLE_MARKERS: '#battle_main, #battle_left, #battle_right, #pane_vitals, #pane_action, [id^="battle_"]',
-    RIDDLE_MARKERS: '#riddlemaster, [id*="riddlemaster"], #riddleform, form[name*="riddle"], #riddlecounter, [id*="riddlecounter"], input[name="riddleanswer[]"], input[name*="riddleanswer"], img[src*="riddlemaster"], #riddlesubmit, input[name="riddlesubmit"]',
     RIDDLE_CONTAINER: '#riddlemaster, [id*="riddlemaster"], #riddleform, form[name*="riddle"], #riddler1, [id*="riddler"]',
     RIDDLE_FORM: '#riddleform, form[name="riddleform"], form[name*="riddle"]',
     RIDDLE_COUNTER: '#riddlecounter, [id*="riddlecounter"]',
@@ -117,7 +115,6 @@
     OPTION: 'hvER_option',
     ENCOUNTER: 'encounter',
     HVER_ENCOUNTER: 'hvER_encounter',
-    LOCAL_ENCOUNTER: 'hvER_encounter',
     RIDDLEMASTER: 'hvER_riddlemaster',
     LAST_EH: 'lastEH',
     URL: 'url',
@@ -176,10 +173,8 @@
   const I18N = Object.freeze({
     // 通用與應用程式
     'app.title': 'HV 遭遇戰與小馬答題助手',
-    'app.subtitle': 'Material 3 設定面板',
     'app.version': 'v{version}',
     'app.close': '關閉',
-    'app.save': '儲存',
     'app.reset': '重設預設值',
     'app.resetConfirm': '確定要將所有設定還原為預設值嗎？（不會清除遭遇戰記錄）',
     'app.resetDone': '已還原預設設定',
@@ -317,7 +312,6 @@
     'logs.status.expired': '已過期',
     'logs.status.dawn': '已重置',
     'logs.action.enter': '進入戰鬥',
-    'logs.action.openUrl': '開啟連結',
     'logs.timeAgo.justNow': '剛剛',
     'logs.timeAgo.sec': '{s} 秒前',
     'logs.timeAgo.min': '{m} 分前',
@@ -657,11 +651,6 @@
       return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
     },
 
-    isSameLocalDay: (a, b = Date.now()) => {
-      if (!a || !Number.isFinite(a)) return false;
-      return TimeUtils.getLocalDateKey(a) === TimeUtils.getLocalDateKey(b);
-    },
-
     getRecentLocalDateKeys: (days = LIMITS.RETENTION_DAYS, now = Date.now()) => {
       const base = new Date(now);
       base.setHours(12, 0, 0, 0);
@@ -871,10 +860,6 @@
         this.fallbackTimer = null;
       }
     }
-
-    isRunning() {
-      return this.running;
-    }
   }
 
   // ============================================================================
@@ -936,17 +921,29 @@
       });
     }
 
-    async replaceAll(records) {
+    async put(record) {
       const db = await this._open();
-      if (!db) return false;
+      if (!db || !record?.id) return false;
       return new Promise((resolve) => {
         try {
           const tx = db.transaction(RIDDLE_IDB.STORE_NAME, 'readwrite');
-          const store = tx.objectStore(RIDDLE_IDB.STORE_NAME);
-          store.clear();
-          for (const rec of records) {
-            store.put(rec);
-          }
+          tx.objectStore(RIDDLE_IDB.STORE_NAME).put(record);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+          tx.onabort = () => resolve(false);
+        } catch {
+          resolve(false);
+        }
+      });
+    }
+
+    async delete(id) {
+      const db = await this._open();
+      if (!db || !id) return false;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(RIDDLE_IDB.STORE_NAME, 'readwrite');
+          tx.objectStore(RIDDLE_IDB.STORE_NAME).delete(id);
           tx.oncomplete = () => resolve(true);
           tx.onerror = () => resolve(false);
           tx.onabort = () => resolve(false);
@@ -978,7 +975,6 @@
       this.listeners = new Set();
       this.riddleDB = new RiddleIndexedDB();
       this.riddleCache = [];
-      this.riddleLoaded = false;
     }
 
     _normalize(val) {
@@ -1173,7 +1169,7 @@
     getAllEncounters(now = TimeUtils.now()) {
       const gmList = this.gmGet(STORAGE_KEYS.ENCOUNTER, []);
       const gmHvErList = this.gmGet(STORAGE_KEYS.HVER_ENCOUNTER, []);
-      const localList = this.localGetJson(STORAGE_KEYS.LOCAL_ENCOUNTER, []);
+      const localList = this.localGetJson(STORAGE_KEYS.HVER_ENCOUNTER, []);
       return this._mergeEncounterLists([gmList, gmHvErList, localList], now);
     }
 
@@ -1189,13 +1185,13 @@
         : this._mergeEncounterLists([
             this.gmGet(STORAGE_KEYS.ENCOUNTER, []),
             this.gmGet(STORAGE_KEYS.HVER_ENCOUNTER, []),
-            this.localGetJson(STORAGE_KEYS.LOCAL_ENCOUNTER, []),
+            this.localGetJson(STORAGE_KEYS.HVER_ENCOUNTER, []),
             records,
           ], now);
 
       this.gmSet(STORAGE_KEYS.ENCOUNTER, merged);
       this.gmSet(STORAGE_KEYS.HVER_ENCOUNTER, merged);
-      this.localSetJson(STORAGE_KEYS.LOCAL_ENCOUNTER, merged);
+      this.localSetJson(STORAGE_KEYS.HVER_ENCOUNTER, merged);
       return merged;
     }
 
@@ -1205,7 +1201,7 @@
       if (merged.length > 0) {
         this.gmSet(STORAGE_KEYS.ENCOUNTER, merged);
         this.gmSet(STORAGE_KEYS.HVER_ENCOUNTER, merged);
-        this.localSetJson(STORAGE_KEYS.LOCAL_ENCOUNTER, merged);
+        this.localSetJson(STORAGE_KEYS.HVER_ENCOUNTER, merged);
 
         const newestTime = merged[0]?.time || 0;
         const storedLastEH = this.getLastEH();
@@ -1219,7 +1215,7 @@
     clearEncounters() {
       this.gmSet(STORAGE_KEYS.ENCOUNTER, []);
       this.gmSet(STORAGE_KEYS.HVER_ENCOUNTER, []);
-      this.localSetJson(STORAGE_KEYS.LOCAL_ENCOUNTER, []);
+      this.localSetJson(STORAGE_KEYS.HVER_ENCOUNTER, []);
       this.gmSet(STORAGE_KEYS.LAST_EH, 0);
     }
 
@@ -1328,7 +1324,7 @@
       let selectedOptions = winner.selectedOptions;
       if (selectedOptions.length === 0 && loser.selectedOptions.length > 0 && winner.status === 'pending') {
         selectedOptions = loser.selectedOptions;
-      } else if (next.status === 'pending' && prev.status === 'pending' && next.selectedOptions.length >= 0 && next.submittedAt >= prev.submittedAt) {
+      } else if (next.status === 'pending' && prev.status === 'pending' && next.submittedAt >= prev.submittedAt) {
         selectedOptions = next.selectedOptions;
       }
 
@@ -1411,15 +1407,20 @@
         : this._mergeRiddleLists([this.riddleCache, records], now);
 
       this.riddleCache = merged;
-      this.riddleLoaded = true;
-      this.riddleDB.replaceAll(merged).catch(() => {});
+      for (const rec of merged) {
+        this.riddleDB.put(rec).catch(() => {});
+      }
       return merged;
     }
 
     upsertRiddleRecord(record, now = TimeUtils.now()) {
       const clean = this._sanitizeRiddleRecord(record);
       if (!clean) return this.getAllRiddles(now);
-      return this.saveRiddles([clean], { now });
+      const merged = this._mergeRiddleLists([this.riddleCache, [clean]], now);
+      this.riddleCache = merged;
+      const saved = merged.find((item) => item.id === clean.id || (clean.signature && item.signature === clean.signature && Math.abs(item.time - clean.time) <= 5 * TIME.MIN));
+      if (saved) this.riddleDB.put(saved).catch(() => {});
+      return merged;
     }
 
     updateRiddleRecord(id, patch, now = TimeUtils.now()) {
@@ -1437,7 +1438,8 @@
       if (!updated) return null;
 
       list[idx] = updated;
-      this.saveRiddles(list, { replace: true, now });
+      this.riddleCache = list.filter((item) => this._isWithinRiddleRetention(item.time, now)).sort((a, b) => b.time - a.time);
+      this.riddleDB.put(updated).catch(() => {});
       return updated;
     }
 
@@ -1455,12 +1457,13 @@
 
     deleteRiddleRecord(id, now = TimeUtils.now()) {
       const list = this.riddleCache.filter((item) => item.id !== id);
-      return this.saveRiddles(list, { replace: true, now });
+      this.riddleCache = list.filter((item) => this._isWithinRiddleRetention(item.time, now)).sort((a, b) => b.time - a.time);
+      this.riddleDB.delete(id).catch(() => {});
+      return this.riddleCache;
     }
 
     clearRiddles() {
       this.riddleCache = [];
-      this.riddleLoaded = true;
       this.riddleDB.clear().catch(() => {});
     }
 
@@ -1468,10 +1471,10 @@
       const idbList = await this.riddleDB.getAll();
       const merged = this._mergeRiddleLists([idbList, this.riddleCache], now);
 
-      // 若偵測到 imgBlob 為空且有 imgSrc/imgUrl，嘗試僅從本地／快取解析並補存為 Blob（不發送網路請求）
-      let backfilledCount = 0;
+      // 若偵測到 imgBlob 為空且有 imgSrc，嘗試僅從本地／快取解析並補存為 Blob（不發送網路請求）
+      const backfilled = [];
       for (const rec of merged) {
-        const srcUrl = rec.imgSrc || rec.imgUrl || '';
+        const srcUrl = rec.imgSrc || '';
         if (rec.imgBlob || !srcUrl) continue;
         const resolved = await Utils.resolveBlobFromImgUrlLocal(srcUrl);
         if (resolved && resolved.size > 0) {
@@ -1479,15 +1482,21 @@
           rec.imgMimeType = resolved.type || rec.imgMimeType || '';
           rec.imgSize = resolved.size;
           rec.imgEvicted = false;
-          backfilledCount += 1;
+          backfilled.push(rec);
         }
       }
 
       this.riddleCache = merged;
-      this.riddleLoaded = true;
 
-      if (backfilledCount > 0 || merged.length !== idbList.length) {
-        await this.riddleDB.replaceAll(merged);
+      // 僅更新已補存紀錄與刪除過期紀錄，避免跨分頁全表 clear() 覆蓋
+      const keepIds = new Set(merged.map((item) => item.id));
+      for (const rec of backfilled) {
+        await this.riddleDB.put(rec);
+      }
+      for (const old of idbList) {
+        if (old?.id && !keepIds.has(old.id) && !this._isWithinRiddleRetention(Number(old.time), now)) {
+          await this.riddleDB.delete(old.id);
+        }
       }
       this._notifyListeners(STORAGE_KEYS.RIDDLEMASTER);
       return merged;
@@ -1555,11 +1564,21 @@
     }
 
     getOnRiddle() {
-      return Boolean(this.gmGet(STORAGE_KEYS.ON_RIDDLE, false));
+      try {
+        return window.sessionStorage.getItem(STORAGE_KEYS.ON_RIDDLE) === '1';
+      } catch {
+        return false;
+      }
     }
 
     setOnRiddle(flag) {
-      this.gmSet(STORAGE_KEYS.ON_RIDDLE, flag ? 1 : 0);
+      try {
+        if (flag) {
+          window.sessionStorage.setItem(STORAGE_KEYS.ON_RIDDLE, '1');
+        } else {
+          window.sessionStorage.removeItem(STORAGE_KEYS.ON_RIDDLE);
+        }
+      } catch { /* ignore */ }
     }
 
     getPaused() {
@@ -1610,7 +1629,7 @@
       }
 
       window.addEventListener('storage', (ev) => {
-        if (ev.key === STORAGE_KEYS.LOCAL_ENCOUNTER) {
+        if (ev.key === STORAGE_KEYS.HVER_ENCOUNTER) {
           notify(STORAGE_KEYS.ENCOUNTER);
         } else if (ev.key === STORAGE_KEYS.OPTION) {
           notify(STORAGE_KEYS.OPTION);
@@ -1802,9 +1821,9 @@
       return `${STORAGE_KEYS.SESSION_BATTLE_CTX}_${world}`;
     },
 
-    _readSession(world) {
+    _readSessionFrom(storageObj, world) {
       try {
-        const raw = window.sessionStorage.getItem(this._sessionKey(world));
+        const raw = storageObj?.getItem(this._sessionKey(world));
         if (!raw) return null;
         const parsed = JSON.parse(raw);
         if (!parsed || typeof parsed !== 'object') return null;
@@ -1815,15 +1834,14 @@
       }
     },
 
+    _readSession(world) {
+      return this._readSessionFrom(window.sessionStorage, world);
+    },
+
     _readOpenerSession(world) {
       try {
         if (!window.opener || window.opener === window.self || window.opener.closed) return null;
-        const raw = window.opener.sessionStorage?.getItem(this._sessionKey(world));
-        if (!raw) return null;
-        const parsed = JSON.parse(raw);
-        if (!parsed || typeof parsed !== 'object') return null;
-        if ((TimeUtils.now() - Number(parsed.updatedAt || 0)) > 4 * TIME.HOUR) return null;
-        return parsed;
+        return this._readSessionFrom(window.opener.sessionStorage, world);
       } catch {
         return null;
       }
@@ -2165,10 +2183,11 @@
 
     // 處理 HentaiVerse 頁面初始化（記錄來源 URL、遭遇戰進入狀態、戰鬥結束返回）
     handleHVEntry() {
-      this.storage.setOriginUrl(window.location.origin);
-
       const inBattle = PageContext.isInBattle();
       const isPersistent = PageContext.isPersistent();
+      if (isPersistent) {
+        this.storage.setOriginUrl(window.location.origin);
+      }
 
       if (isPersistent) {
         this.storage.setPersistentInBattle(inBattle);
@@ -2191,7 +2210,7 @@
           } else {
             allRecords.unshift({ url: encounterUrl, time: now, encountered: now });
           }
-          this.storage.saveEncounters(allRecords, { replace: true, now });
+          this.storage.saveEncounters(allRecords, { replace: false, now });
         }
         if (!inBattle) {
           this.backFromBattle();
@@ -2205,8 +2224,8 @@
         return false;
       }
 
-      // 非戰鬥、非遭遇戰頁面記錄 lastUrl
-      if (!inBattle && PageContext.hasNavbar() && !PageContext.isEncounterUrl()) {
+      // 非戰鬥、非遭遇戰頁面記錄 lastUrl（僅限恆定世界，避免異世界覆蓋返回網址）
+      if (isPersistent && !inBattle && PageContext.hasNavbar() && !PageContext.isEncounterUrl()) {
         this.storage.setLastUrl(window.top.location.href);
       }
 
@@ -2509,6 +2528,14 @@
       this.isPlaying = false;
       this.playToken = 0;
       this.silenceAbort = null;
+      this.alarmChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('hvER_alarm_channel') : null;
+      if (this.alarmChannel) {
+        this.alarmChannel.onmessage = (ev) => {
+          if (ev?.data?.type === 'stop_alarm' && this.isPlaying) {
+            this.stop({ broadcast: false });
+          }
+        };
+      }
       this._bindUnlockGesture();
     }
 
@@ -2652,9 +2679,12 @@
       document.addEventListener('keydown', onInteract, { signal: controller.signal, capture: true });
     }
 
-    stop() {
+    stop({ broadcast = false } = {}) {
       this.playToken += 1;
       this.isPlaying = false;
+      if (broadcast && this.alarmChannel) {
+        try { this.alarmChannel.postMessage({ type: 'stop_alarm' }); } catch { /* ignore */ }
+      }
       if (this.silenceAbort) {
         this.silenceAbort.abort();
         this.silenceAbort = null;
@@ -2973,26 +3003,13 @@
       // 1) 若 imgBlob 為空，先嘗試從 imgSrc/imgUrl 於本地／瀏覽器快取解析為 Blob（data: / blob: / only-if-cached，零網路請求）
       blob = await Utils.resolveBlobFromImgUrlLocal(imgSrc);
 
-      // 2) 直接從瀏覽器已載入解碼的 <img> 透過 Canvas 輸出為 Blob（絕不對 src URL 重新發送 HTTP 請求）
-      if (!blob || blob.size === 0 || blob.size > LIMITS.MAX_RIDDLE_IMAGE_BYTES) {
+      // 2) 直接從瀏覽器已載入解碼的 <img> 透過 Canvas 輸出為 WebP (q=0.80) Blob（絕不對 src URL 重新發送 HTTP 請求）
+      if (!blob || blob.size === 0 || blob.type !== 'image/webp') {
         const loaded = await this._waitForImageLoaded(imgEl, 8000);
         if (loaded) {
-          const webpBlob = await this._canvasToBlob(imgEl, 'image/webp', 0.86);
-          let canvasBlob = webpBlob && webpBlob.type === 'image/webp' ? webpBlob : null;
-          if (!canvasBlob || canvasBlob.size > LIMITS.MAX_RIDDLE_IMAGE_BYTES) {
-            const jpegBlob = await this._canvasToBlob(imgEl, 'image/jpeg', 0.85);
-            if (jpegBlob && (!canvasBlob || jpegBlob.size < canvasBlob.size)) {
-              canvasBlob = jpegBlob;
-            }
-          }
-          if (canvasBlob && canvasBlob.size > LIMITS.MAX_RIDDLE_IMAGE_BYTES) {
-            const compactJpeg = await this._canvasToBlob(imgEl, 'image/jpeg', 0.72);
-            if (compactJpeg && compactJpeg.size < canvasBlob.size) {
-              canvasBlob = compactJpeg;
-            }
-          }
-          if (canvasBlob && canvasBlob.size > 0 && (!blob || canvasBlob.size < blob.size)) {
-            blob = canvasBlob;
+          const webpBlob = await this._canvasToBlob(imgEl, 'image/webp', 0.80);
+          if (webpBlob && webpBlob.type === 'image/webp' && webpBlob.size > 0 && (!blob || webpBlob.size < blob.size)) {
+            blob = webpBlob;
           }
         }
       }
@@ -3227,7 +3244,7 @@
 
       // 若啟用彈窗答題且目前非彈窗本體，開啟獨立答題視窗
       if (option.riddlePopup && !window.opener) {
-        const popup = window.open(window.location.href, 'riddleWindow', 'resizable,scrollbars,width=1241,height=707');
+        const popup = window.open(window.location.href, `riddleWindow_${battleCtx.world}`, 'resizable,scrollbars,width=1241,height=707');
         if (popup) {
           this.handedOffToPopup = true;
           this._emitState();
@@ -3841,7 +3858,7 @@
         danger: true,
         onClick: (e) => {
           e.stopPropagation();
-          this.audioAlarm.stop();
+          this.audioAlarm.stop({ broadcast: true });
           this.updateRiddleView(this.riddleService.getState());
           this.showSnackBar(t('riddle.audioStopped'));
         },
@@ -4744,7 +4761,7 @@
                   variant: 'outlined',
                   small: true,
                   onClick: () => {
-                    this.audioAlarm.stop();
+                    this.audioAlarm.stop({ broadcast: true });
                     this.updateRiddleView(this.riddleService.getState());
                     this.showSnackBar(t('riddle.audioStopped'));
                   },
