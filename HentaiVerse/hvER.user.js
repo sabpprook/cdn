@@ -399,6 +399,7 @@
     'riddleLogs.status.manual': '手動送出',
     'riddleLogs.status.auto_checked': '自動送出（已勾選）',
     'riddleLogs.status.auto_random': '自動隨機猜測',
+    'riddleLogs.status.auto_empty': '自動空交送出',
     'riddleLogs.status.pending': '待作答',
     'riddleLogs.status.unsubmitted': '未送出結束',
     'riddleLogs.field.options': '答題選項',
@@ -1262,7 +1263,7 @@
       const battleType = validBattleTypes.has(item.battleType) ? item.battleType : BATTLE_TYPES.UNKNOWN;
       const validStatuses = new Set(['pending', 'submitted', 'unsubmitted']);
       const status = validStatuses.has(item.status) ? item.status : 'pending';
-      const validModes = new Set(['pending', 'manual', 'auto_checked', 'auto_random', 'unsubmitted']);
+      const validModes = new Set(['pending', 'manual', 'auto_checked', 'auto_random', 'auto_empty', 'unsubmitted']);
       const submitMode = validModes.has(item.submitMode) ? item.submitMode : (status === 'submitted' ? 'manual' : status);
       const submittedAt = Number.isFinite(Number(item.submittedAt)) && Number(item.submittedAt) > 0
         ? Number(item.submittedAt)
@@ -1308,7 +1309,7 @@
 
     _mergeRiddlePair(prev, next) {
       const statusRank = { pending: 1, unsubmitted: 2, submitted: 3 };
-      const modeRank = { pending: 1, unsubmitted: 2, manual: 3, auto_checked: 4, auto_random: 4 };
+      const modeRank = { pending: 1, unsubmitted: 2, manual: 3, auto_checked: 4, auto_random: 4, auto_empty: 4 };
       const prevRank = statusRank[prev.status] || 0;
       const nextRank = statusRank[next.status] || 0;
       const winner = nextRank >= prevRank ? next : prev;
@@ -3427,26 +3428,33 @@
       }
 
       const chooseCount = Utils.clamp(option.riddleAnswerChoose || 0, 0, LIMITS.MAX_RIDDLE_ANSWERS);
-      if (chooseCount <= 0) return;
+      const form = DomFinder.findRiddleForm(document);
+      const canSubmitDom = Boolean(submitBtn || (form && typeof form.submit === 'function'));
+      const submitMode = chooseCount > 0 ? 'auto_random' : 'auto_empty';
 
-      if (checkboxes.length > 0) {
-        // 直接從實際 DOM 選項隨機挑選，避免未來小馬選項 value 更動時比對失敗
-        const pickedBoxes = Utils.shuffleArray(checkboxes).slice(0, Math.min(chooseCount, checkboxes.length));
-        const pickedValues = pickedBoxes.map((cb) => String(cb.value || '').trim()).filter(Boolean);
-        for (const cb of pickedBoxes) {
-          cb.checked = true;
-        }
-        this._markRiddleSubmitted('auto_random', pickedValues);
-        for (const cb of pickedBoxes) {
-          cb.dispatchEvent(new Event('change', { bubbles: true }));
+      if (canSubmitDom && (chooseCount === 0 || checkboxes.length > 0)) {
+        if (chooseCount > 0) {
+          // 直接從實際 DOM 選項隨機挑選，避免未來小馬選項 value 更動時比對失敗
+          const pickedBoxes = Utils.shuffleArray(checkboxes).slice(0, Math.min(chooseCount, checkboxes.length));
+          const pickedValues = pickedBoxes.map((cb) => String(cb.value || '').trim()).filter(Boolean);
+          for (const cb of pickedBoxes) {
+            cb.checked = true;
+          }
+          this._markRiddleSubmitted(submitMode, pickedValues);
+          for (const cb of pickedBoxes) {
+            cb.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        } else {
+          // 自動勾選數量為 0 時不勾選任何選項，倒計時達到設定值仍強制送出表單
+          this._markRiddleSubmitted(submitMode, []);
         }
         if (this._submitRiddleForm(submitBtn)) return;
       }
 
       // 備援：透過 GM_xmlhttpRequest 送出表單
       if (typeof GM_xmlhttpRequest === 'function') {
-        const chosen = Utils.shuffleArray(RIDDLE_PONIES).slice(0, chooseCount);
-        this._markRiddleSubmitted('auto_random', chosen);
+        const chosen = chooseCount > 0 ? Utils.shuffleArray(RIDDLE_PONIES).slice(0, chooseCount) : [];
+        this._markRiddleSubmitted(submitMode, chosen);
         const body = `riddlesubmit=Submit+Answer${chosen.map((ans) => `&riddleanswer[]=${encodeURIComponent(ans)}`).join('')}`;
         GM_xmlhttpRequest({
           method: 'POST',
@@ -3457,7 +3465,7 @@
           onerror: () => window.location.reload(),
         });
       } else {
-        this._markRiddleSubmitted('auto_random', []);
+        this._markRiddleSubmitted(submitMode, []);
       }
     }
 
@@ -4886,6 +4894,9 @@
       if (mode === 'auto_random') {
         return W.Chip({ label: t('riddleLogs.status.auto_random'), tone: 'warning' });
       }
+      if (mode === 'auto_empty') {
+        return W.Chip({ label: t('riddleLogs.status.auto_empty'), tone: 'warning' });
+      }
       if (mode === 'unsubmitted') {
         return W.Chip({ label: t('riddleLogs.status.unsubmitted'), tone: 'error' });
       }
@@ -4974,7 +4985,7 @@
       for (const rec of allRiddles) {
         if (TimeUtils.getLocalDateKey(rec.time) === todayKey) todayCount += 1;
         if (rec.submitMode === 'manual') manualCount += 1;
-        else if (rec.submitMode === 'auto_checked' || rec.submitMode === 'auto_random') autoCount += 1;
+        else if (rec.submitMode === 'auto_checked' || rec.submitMode === 'auto_random' || rec.submitMode === 'auto_empty') autoCount += 1;
         else unsubmittedCount += 1;
 
         const bt = rec.battleType || BATTLE_TYPES.UNKNOWN;
