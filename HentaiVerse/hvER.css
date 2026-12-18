@@ -31,15 +31,10 @@
   --md-sys-color-primary-container: #CEEDA1;
   --md-sys-color-on-primary-container: #121F02;
 
-  --md-sys-color-secondary: #586249;
-  --md-sys-color-on-secondary: #FFFFFF;
   --md-sys-color-secondary-container: #DCE7C7;
   --md-sys-color-on-secondary-container: #161E0B;
 
   --md-sys-color-tertiary: #386662;
-  --md-sys-color-on-tertiary: #FFFFFF;
-  --md-sys-color-tertiary-container: #BCECE6;
-  --md-sys-color-on-tertiary-container: #00201E;
 
   --md-sys-color-error: #BA1A1A;
   --md-sys-color-on-error: #FFFFFF;
@@ -56,7 +51,6 @@
 
   /* 表面階層（Tonal Surfaces） */
   --md-sys-color-surface: #F6F8EE;
-  --md-sys-color-surface-dim: #D9DBD0;
   --md-sys-color-surface-container-lowest: #FFFFFF;
   --md-sys-color-surface-container-low: #F1F4E8;
   --md-sys-color-surface-container: #EAEEE0;
@@ -78,7 +72,6 @@
   --md-sys-shape-full: 9999px;
 
   /* 柔和擴散陰影（Elevation） */
-  --md-sys-elevation-1: 0 1px 3px rgba(24, 27, 20, 0.06), 0 1px 2px rgba(24, 27, 20, 0.04);
   --md-sys-elevation-2: 0 4px 12px rgba(24, 27, 20, 0.08), 0 1px 3px rgba(24, 27, 20, 0.05);
   --md-sys-elevation-3: 0 8px 24px rgba(24, 27, 20, 0.12), 0 2px 6px rgba(24, 27, 20, 0.06);
   --md-sys-elevation-4: 0 16px 40px rgba(24, 27, 20, 0.18), 0 4px 12px rgba(24, 27, 20, 0.08);
@@ -97,15 +90,10 @@
   --md-sys-color-primary-container: #364E15;
   --md-sys-color-on-primary-container: #CEEDA1;
 
-  --md-sys-color-secondary: #C0CBAC;
-  --md-sys-color-on-secondary: #2A331E;
   --md-sys-color-secondary-container: #404A33;
   --md-sys-color-on-secondary-container: #DCE7C7;
 
   --md-sys-color-tertiary: #A0D0CA;
-  --md-sys-color-on-tertiary: #003733;
-  --md-sys-color-tertiary-container: #1F4E4A;
-  --md-sys-color-on-tertiary-container: #BCECE6;
 
   --md-sys-color-error: #FFB4AB;
   --md-sys-color-on-error: #690005;
@@ -122,7 +110,6 @@
 
   /* 表面階層 — Dark */
   --md-sys-color-surface: #11140E;
-  --md-sys-color-surface-dim: #11140E;
   --md-sys-color-surface-container-lowest: #1D2118;
   --md-sys-color-surface-container-low: #171A13;
   --md-sys-color-surface-container: #131610;

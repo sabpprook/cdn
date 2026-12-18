@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [HV] 遭遇戰與小馬答題助手
 // @description  HentaiVerse 自動遭遇戰與小馬答題偵測腳本（Flutter + M3）
-// @version      1.2.2
+// @version      1.2.3
 // @namespace    https://github.com/sabpprook/
 // @include      http*://hentaiverse.org/*
 // @include      http*://alt.hentaiverse.org/*
@@ -33,7 +33,7 @@
   // 1. HOISTED CONSTANTS (提前定義所有常數，避免 TDZ 與異常呼叫)
   // ============================================================================
 
-  const SCRIPT_VERSION = '1.2.2';
+  const SCRIPT_VERSION = '1.2.3';
   const SCRIPT_PREFIX = 'HV-ER';
 
   const TIME = Object.freeze({
@@ -2969,48 +2969,16 @@
       });
     }
 
-    _canvasToBlob(imgEl, mimeType, quality) {
-      return new Promise((resolve) => {
-        try {
-          const w = imgEl.naturalWidth || imgEl.width || 0;
-          const h = imgEl.naturalHeight || imgEl.height || 0;
-          if (!w || !h) {
-            resolve(null);
-            return;
-          }
-          const canvas = document.createElement('canvas');
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            resolve(null);
-            return;
-          }
-          ctx.drawImage(imgEl, 0, 0, w, h);
-          canvas.toBlob((blob) => resolve(blob || null), mimeType, quality);
-        } catch {
-          resolve(null);
-        }
-      });
-    }
-
     async _captureImageAsBlobData(imgEl) {
       const imgSrc = this._getImgSrc(imgEl);
       if (!imgSrc) return null;
 
-      let blob = null;
-
-      // 1) 若 imgBlob 為空，先嘗試從 imgSrc/imgUrl 於本地／瀏覽器快取解析為 Blob（data: / blob: / only-if-cached，零網路請求）
-      blob = await Utils.resolveBlobFromImgUrlLocal(imgSrc);
-
-      // 2) 直接從瀏覽器已載入解碼的 <img> 透過 Canvas 輸出為 WebP (q=0.80) Blob（絕不對 src URL 重新發送 HTTP 請求）
-      if (!blob || blob.size === 0 || blob.type !== 'image/webp') {
+      // 直接從本地／瀏覽器快取解析原始 Blob（data: / blob: / only-if-cached，零網路請求、不重編碼）
+      let blob = await Utils.resolveBlobFromImgUrlLocal(imgSrc);
+      if (!blob || blob.size === 0) {
         const loaded = await this._waitForImageLoaded(imgEl, 8000);
         if (loaded) {
-          const webpBlob = await this._canvasToBlob(imgEl, 'image/webp', 0.80);
-          if (webpBlob && webpBlob.type === 'image/webp' && webpBlob.size > 0 && (!blob || webpBlob.size < blob.size)) {
-            blob = webpBlob;
-          }
+          blob = await Utils.resolveBlobFromImgUrlLocal(imgSrc);
         }
       }
 
