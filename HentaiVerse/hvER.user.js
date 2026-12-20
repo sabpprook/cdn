@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         [HV] 遭遇戰與小馬答題助手
+// @name         [HV] 遭遇戰&小馬答題助手
 // @description  HentaiVerse 自動遭遇戰與小馬答題偵測腳本（Flutter + M3）
-// @version      1.2.3
+// @version      1.2.8
 // @namespace    https://github.com/sabpprook/
 // @include      http*://hentaiverse.org/*
 // @include      http*://alt.hentaiverse.org/*
@@ -20,7 +20,7 @@
 // @grant        GM_addValueChangeListener
 // @grant        GM_getResourceText
 // @grant        unsafeWindow
-// @resource     M3_CSS https://raw.githubusercontent.com/sabpprook/cdn/main/HentaiVerse/hvER.css
+// @resource     M3_CSS https://raw.githubusercontent.com/sabpprook/cdn/main/HentaiVerse/hvER.css?v=1.2.8
 // @updateURL    https://raw.githubusercontent.com/sabpprook/cdn/main/HentaiVerse/hvER.user.js
 // @downloadURL  https://raw.githubusercontent.com/sabpprook/cdn/main/HentaiVerse/hvER.user.js
 // @run-at       document-end
@@ -33,7 +33,7 @@
   // 1. HOISTED CONSTANTS (提前定義所有常數，避免 TDZ 與異常呼叫)
   // ============================================================================
 
-  const SCRIPT_VERSION = '1.2.3';
+  const SCRIPT_VERSION = '1.2.8';
   const SCRIPT_PREFIX = 'HV-ER';
 
   const TIME = Object.freeze({
@@ -113,7 +113,6 @@
 
   const STORAGE_KEYS = Object.freeze({
     OPTION: 'hvER_option',
-    ENCOUNTER: 'encounter',
     HVER_ENCOUNTER: 'hvER_encounter',
     RIDDLEMASTER: 'hvER_riddlemaster',
     LAST_EH: 'lastEH',
@@ -164,14 +163,15 @@
     riddleAnswerChoose: 0,
     // UI 外觀設定
     themeMode: 'light',
+    compactCard: false,
   });
 
   // ============================================================================
-  // 2. I18N KEY-VALUE TRANSLATION TABLE (僅保留繁體中文，獨立為 Key-Value 對照表)
+  // 2. I18N KEY-VALUE TRANSLATION TABLE (嚴格 Key-Value 對照，依 UI 分頁順序排列)
   // ============================================================================
 
   const I18N = Object.freeze({
-    // 通用與應用程式
+    // 0. 應用程式外框、導覽列與通用控制
     'app.title': 'HV 遭遇戰與小馬答題助手',
     'app.version': 'v{version}',
     'app.close': '關閉',
@@ -181,24 +181,18 @@
     'app.saved': '設定已即時儲存',
     'app.themeLight': '切換為淺色主題',
     'app.themeDark': '切換為深色主題',
-    'app.exportConfig': '匯出設定',
-    'app.importConfig': '匯入設定',
-    'app.exportCopied': '已將設定 JSON 複製到剪貼簿',
-    'app.importPrompt': '請貼上設定 JSON 內容：',
-    'app.importSuccess': '設定已成功匯入並套用',
-    'app.importError': 'JSON 格式錯誤，匯入失敗',
-    'app.resetCardPos': '重設浮動卡片位置',
-    'app.cardPosReset': '已重設右上角浮動卡片位置',
+    'app.togglePassword': '顯示／隱藏內容',
 
-    // 導覽分頁
     'nav.encounter': '遭遇戰設定',
     'nav.logs': '遭遇戰記錄',
     'nav.riddle': '小馬答題',
     'nav.riddleLogs': '小馬記錄',
 
-    // 浮動卡片
-    'card.dragHint': '按住拖曳移動位置',
+    // 1. 浮動倒數膠囊卡片
+    'card.dragHint': '拖曳移動 · 點擊倒數開記錄 · 右鍵歸位',
     'card.settings': '開啟設定面板',
+    'card.compact': '收合為精簡膠囊',
+    'card.posReset': '已重設浮動卡片位置',
     'card.pause': '暫停自動遭遇戰',
     'card.resume': '繼續自動遭遇戰',
     'card.muteAlarm': '停止小馬警報音',
@@ -221,7 +215,9 @@
     'card.tooltip.lastEH': '最後檢查 EH：{time}',
     'card.tooltip.utcReset': 'UTC+0 重置剩餘：{remain}',
 
-    // 遭遇戰設定頁
+    // 2. Tab 1：遭遇戰設定
+    'enc.action.disabledInIsekai': '目前位於異世界，僅維持倒數不觸發遭遇戰',
+    'enc.action.disabledInBattle': '目前位於戰鬥頁面，已暫停觸發遭遇戰',
     'enc.section.core': '自動遭遇戰核心',
     'enc.section.coreDesc': 'UTC+0 每日上限 24 場、間隔 30 分鐘。\n異世界僅倒數，戰鬥中暫停觸發。',
     'enc.enable.title': '啟用自動進入遭遇戰',
@@ -231,80 +227,59 @@
     'enc.quickCheck.title': '精準倒數顯示',
     'enc.quickCheck.desc': '倒數 1 分鐘內顯示百分之一秒並提高更新頻率。',
     'enc.altFirst.title': '優先使用 alt.hentaiverse.org 進入',
-    'enc.altFirst.desc': '由 EH 跳轉進入遭遇戰時優先導向 alt 分流站點',
+    'enc.altFirst.desc': '由 EH 跳轉時優先導向 alt 分流（小馬記錄依網域獨立）。',
     'enc.section.timing': '時間與緩衝控制',
     'enc.onIdleDelay.title': '頁面閒置緩衝時間',
-    'enc.onIdleDelay.desc': '載入非戰鬥頁後，等待此秒數才判定閒置並觸發。',
+    'enc.onIdleDelay.desc': '載入非戰鬥頁後等待此秒數才觸發。',
     'enc.encounterDelay.title': '進入遭遇戰前額外等待',
-    'enc.encounterDelay.desc': '歸零後多等幾秒再前往 EH，避免時間誤差。',
+    'enc.encounterDelay.desc': '冷卻歸零後多等幾秒再前往 EH，避免誤差。',
     'enc.encounterWaitCD.title': '即將就緒警示門檻',
-    'enc.encounterWaitCD.desc': '剩餘秒數低於此值時，浮動卡片以警示色提醒。',
+    'enc.encounterWaitCD.desc': '剩餘低於此秒數時浮動卡片轉為警示色（預設 60 秒）。',
+    'enc.unit.sec': '秒',
     'enc.section.advanced': '進階與快捷操作',
     'enc.keepAlive.title': '背景分頁防節流（靜音脈衝）',
-    'enc.keepAlive.desc': '每 5 秒送出靜音脈衝，降低背景分頁降速限制。',
+    'enc.keepAlive.desc': '每 5 秒送出靜音脈衝防降速；若仍休眠請關閉瀏覽器節能。',
     'enc.action.triggerNow': '立即前往 EH 檢查遭遇戰',
     'enc.action.enterPending': '立即進入待完成遭遇戰',
-    'enc.action.disabledInIsekai': '目前位於異世界，僅維持倒數不觸發遭遇戰',
-    'enc.action.disabledInBattle': '目前位於戰鬥頁面，已暫停觸發遭遇戰',
-    'enc.unit.sec': '秒',
 
-    // 遭遇戰記錄頁
-    'logs.section.summary': '今日遭遇戰總覽（UTC+0）',
-    'logs.section.summaryDesc': '保存於 Tampermonkey 與 localStorage（近 3 日 UTC+0）。',
+    // 3. Tab 2：遭遇戰記錄
     'logs.hero.title': '今日遭遇戰進度',
-    'logs.hero.progress': '{completed} / {max} 場（達成率 {rate}%）',
-    'logs.hero.dawnDone': '今日重置：{time}',
-    'logs.hero.dawnNone': '今日尚未觸發 Dawn 重置',
     'logs.hero.nextEta': '預計下次：{time}',
     'logs.hero.nextReady': '冷卻已結束，可觸發',
-    'logs.hero.nextReset': 'UTC+0 重置：{time}',
-    'logs.stat.completed': '今日已完成',
-    'logs.stat.completedSub': '達成率 {rate}%（已觸發 {triggered} 場）',
-    'logs.stat.pending': '待進入遭遇',
-    'logs.stat.pendingSubValid': '剩餘有效時間 {remain}',
-    'logs.stat.pendingSubNone': '目前無待進場次',
-    'logs.stat.missed': '今日已錯過',
-    'logs.stat.missedSub': '近 3 日累計錯過 {total} 場',
+    'logs.hero.dawnDone': '今日重置：{time}',
+    'logs.hero.dawnNone': '今日尚未觸發 Dawn 重置',
+    'logs.hero.dawnNoneShort': '尚未觸發 Dawn',
+    'logs.progress.done': '已完成 {count} 場',
+    'logs.progress.pending': '待進入 {count} 場',
+    'logs.progress.missed': '已錯過 {count} 場',
     'logs.stat.nextEta': '下次遭遇倒數',
-    'logs.stat.nextEtaSub': '預計 {time}',
     'logs.stat.nextEtaMax': '等待 UTC+0 重置',
     'logs.stat.nextReset': 'UTC+0 重置倒數',
-    'logs.stat.nextResetSub': '本地 {time}',
-    'logs.stat.lastEH': '最後檢查 EH',
+    'logs.stat.pending': '待進入遭遇',
+    'logs.stat.missed': '今日已錯過',
     'logs.stat.never': '尚無紀錄',
-    'logs.stat.neverSub': '尚未造訪 e-hentai.org',
-    'logs.section.days': '近 3 日遭遇戰摘要（點擊篩選）',
     'logs.day.today': '今日',
     'logs.day.yesterday': '昨日',
     'logs.day.dayBefore': '前日',
     'logs.day.all': '全部 3 日',
-    'logs.day.count': '{completed}/{max} 完成',
-    'logs.day.missed': '漏 {missed}',
+    'logs.day.clickHint': '點擊篩選單日；再點一次檢視全部 3 日',
     'logs.day.avgInterval': '平均間隔 {avg}',
     'logs.day.noInterval': '尚無間隔資料',
+    'logs.day.missed': '漏 {missed}',
     'logs.section.list': '遭遇戰詳細記錄（近 3 日）',
     'logs.section.listSub': '顯示範圍：{scope}｜共 {count} 筆紀錄',
     'logs.action.refresh': '重新整理',
-    'logs.action.import': '匯入記錄',
-    'logs.action.copy': '複製 JSON',
     'logs.action.clear': '清除全部記錄',
-    'logs.importPrompt': '請貼上 encounter 或 hvER_encounter 的 JSON 陣列（自動保留近 3 日）：',
-    'logs.importSuccess': '已成功匯入並合併 {count} 筆（近 3 日內）遭遇戰紀錄',
-    'logs.importEmpty': '未找到近 3 日（UTC+0）內的有效紀錄，請確認時間戳記是否超過 3 天',
-    'logs.importError': 'JSON 格式錯誤，需為陣列格式',
+    'logs.refreshed': '已同步最新遭遇戰記錄',
     'logs.clearConfirm': '確定要清除目前儲存的近 3 日遭遇戰記錄嗎？清除後將重新計算冷卻。',
     'logs.cleared': '已清除所有遭遇戰記錄',
-    'logs.copied': '已複製遭遇戰記錄 JSON（近 3 日）',
-    'logs.refreshed': '已同步最新遭遇戰記錄',
     'logs.empty': '此篩選範圍內尚無遭遇戰或重置記錄',
-    'logs.col.index': '#',
     'logs.col.utcDate': 'UTC 日期',
     'logs.col.type': '類型',
     'logs.col.triggerTime': '觸發時間（本地）',
     'logs.col.enterTime': '進入時間 / 耗時',
     'logs.col.interval': '距前次間隔',
     'logs.col.status': '狀態',
-    'logs.col.action': '操作',
     'logs.type.dawn': '每日重置 (Dawn)',
     'logs.type.encounter': '遭遇戰 #{num}',
     'logs.status.completed': '已完成',
@@ -319,7 +294,7 @@
     'logs.timeAgo.day': '{d} 天 {h} 小時前',
     'logs.na': '—',
 
-    // 小馬答題頁
+    // 4. Tab 3：小馬答題設定
     'riddle.section.watcher': '獨立戰鬥偵測執行緒',
     'riddle.watcher.active': '偵測執行緒運行中（目前於戰鬥頁面）',
     'riddle.watcher.standby': '待命中（進入恆定世界或異世界戰鬥頁面時自動啟動獨立執行緒）',
@@ -332,6 +307,7 @@
     'riddle.audioUrl.title': '自訂警報音檔網址',
     'riddle.audioUrl.desc': '支援 http(s):// 或 data:audio/*，留空則使用預設警報音檔',
     'riddle.audioUrl.placeholder': URLS.DEFAULT_RIDDLE_AUDIO,
+    'riddle.audioUrlInvalid': '音檔網址必須以 http://、https:// 或 data:audio 開頭',
     'riddle.audioVolume.title': '警報音量',
     'riddle.audioVolume.desc': '調整小馬答題警報播放音量',
     'riddle.audioLoop.title': '循環播放直到處理',
@@ -342,14 +318,13 @@
     'riddle.action.stopAudio': '停止播放',
     'riddle.audioTesting': '正在背景測試播放警報音…',
     'riddle.audioStopped': '已停止播放警報音',
-    'riddle.audioUrlInvalid': '音檔網址必須以 http://、https:// 或 data:audio 開頭',
     'riddle.section.notify': '通知與彈窗',
     'riddle.notifyEnable.title': '啟用桌面通知',
     'riddle.notifyEnable.desc': '出現小馬答題時透過 GM_notification / 瀏覽器通知發送緊急提醒',
     'riddle.focusNotify.title': '通知時聚焦分頁',
     'riddle.focusNotify.desc': '發送通知時高亮並聚焦此分頁（需 GM_notification）。',
     'riddle.popup.title': '使用獨立彈窗答題',
-    'riddle.popup.desc': '出現小馬時彈出獨立視窗，答完後自動關閉並重整原頁。',
+    'riddle.popup.desc': '以獨立視窗作答並自動重整原頁（需允許彈出視窗）。',
     'riddle.action.testNotify': '測試桌面通知',
     'riddle.action.testPopup': '測試彈窗權限',
     'riddle.notifySent': '已發送測試桌面通知',
@@ -357,16 +332,11 @@
     'riddle.popupOk': '彈窗權限正常（測試視窗已自動關閉）',
     'riddle.section.auto': '逾時提交設定',
     'riddle.answerTime.title': '自動提交剩餘秒數門檻',
-    'riddle.answerTime.desc': '答題倒數小於等於此秒數時，自動提交目前已勾選的答案',
+    'riddle.answerTime.desc': '剩餘 ≤ 此秒數時自動提交；設為 0 則不提前送出。',
     'riddle.answerChoose.title': '未勾選時隨機選擇數量',
-    'riddle.answerChoose.desc': '逾時且未勾選時隨機選 N 隻提交（上限 3；0 為不猜測）。',
-    'riddle.warning.title': '重要提示（來自 EH Wiki）',
-    'riddle.warning.body': '錯選比漏選懲罰更重，不確定時建議將隨機數量設為 0。',
-    'riddle.warning.link': '查看 EH Wiki 說明',
-    'riddle.section.history': '小馬答題歷史',
-    'riddle.history.desc': '近 3 日內已記錄 {count} 筆小馬答題資訊（含選項、戰鬥類型與圖片 Blob）',
+    'riddle.answerChoose.desc': '逾時未勾選時隨機選 N 隻（上限 3；錯選懲罰較重，建議設 0）。',
 
-    // 小馬戰鬥類型與答題記錄頁
+    // 5. Tab 4：小馬答題記錄與燈箱
     'riddle.battleType.encounter': '遭遇戰',
     'riddle.battleType.arena': '競技場',
     'riddle.battleType.itemworld': '道具世界',
@@ -374,23 +344,28 @@
     'riddle.battleType.ringofblood': '浴血擂台 (Ring of Blood)',
     'riddle.battleType.tower': '試煉之塔 (Tower)',
     'riddle.battleType.unknown': '一般戰鬥',
-    'riddleLogs.section.summary': '小馬答題總覽（近 3 日）',
-    'riddleLogs.section.summaryDesc': '僅存於本網域 IndexedDB（保留近 3 日選項、類型與 Blob）。',
     'riddleLogs.stat.total': '近 3 日小馬次數',
     'riddleLogs.stat.totalSub': '今日 {today} 次（保留近 3 天內）',
     'riddleLogs.stat.answered': '答題處理狀態',
     'riddleLogs.stat.answeredSub': '手動 {manual} · 自動 {auto} · 未送 {unsubmitted}',
     'riddleLogs.stat.topType': '主要戰鬥類型',
     'riddleLogs.stat.topTypeNone': '尚無戰鬥類型統計',
-    'riddleLogs.section.summaryHostNote': '目前網域：{host}\nIndexedDB 依網域隔離，{altHost} 需分別查詢。',
     'riddleLogs.section.list': '小馬答題詳細記錄（近 3 日）',
     'riddleLogs.section.listSub': '顯示範圍：{scope}｜共 {count} 筆記錄',
+    'riddleLogs.action.refresh': '重新整理',
+    'riddleLogs.action.clear': '清除全部記錄',
+    'riddleLogs.action.deleteOne': '刪除此筆',
+    'riddleLogs.refreshed': '已同步最新小馬答題記錄',
+    'riddleLogs.clearConfirm': '確定要清除 IndexedDB 中儲存的近 3 日小馬答題記錄嗎？',
+    'riddleLogs.cleared': '已清除所有小馬答題記錄',
+    'riddleLogs.deletedOne': '已刪除該筆小馬答題記錄',
     'riddleLogs.filter.allDays': '全部 3 日',
     'riddleLogs.filter.today': '今日',
     'riddleLogs.filter.yesterday': '昨日',
     'riddleLogs.filter.dayBefore': '前日',
     'riddleLogs.filter.allTypes': '全部類型',
     'riddleLogs.status.manual': '手動送出',
+    'riddleLogs.status.telegram': 'Telegram 送出',
     'riddleLogs.status.auto_checked': '自動送出（已勾選）',
     'riddleLogs.status.auto_random': '自動隨機猜測',
     'riddleLogs.status.auto_empty': '自動空交送出',
@@ -398,32 +373,20 @@
     'riddleLogs.status.unsubmitted': '未送出結束',
     'riddleLogs.field.options': '答題選項',
     'riddleLogs.field.noOption': '未勾選任何選項',
-    'riddleLogs.field.imgSrc': 'img src',
     'riddleLogs.field.noImg': '無圖片資料',
     'riddleLogs.field.imgZoom': '放大檢視',
     'riddleLogs.field.blobStored': 'Blob {size}',
     'riddleLogs.field.blobEvicted': '未擷取到可用圖片 Blob（不重抓 src URL）',
-    'riddleLogs.action.refresh': '重新整理',
-    'riddleLogs.action.copy': '複製 JSON',
-    'riddleLogs.action.clear': '清除全部記錄',
-    'riddleLogs.action.deleteOne': '刪除此筆',
-    'riddleLogs.action.viewRecords': '瀏覽近 3 日記錄（{count}）',
-    'riddleLogs.clearConfirm': '確定要清除 IndexedDB 中儲存的近 3 日小馬答題記錄嗎？',
-    'riddleLogs.cleared': '已清除所有小馬答題記錄',
-    'riddleLogs.deletedOne': '已刪除該筆小馬答題記錄',
-    'riddleLogs.copied': '已複製小馬答題記錄 JSON（近 3 日）',
-    'riddleLogs.refreshed': '已同步最新小馬答題記錄',
     'riddleLogs.empty': '近 3 日內尚無符合篩選條件的小馬答題記錄',
     'riddleLogs.lightbox.title': '小馬答題圖片檢視',
     'riddlePopup.zoomHint': '點擊放大檢視 (1200px)',
 
-    // 系統通知內容
+    // 6. 系統通知、頁籤標題與維護頁
+    'riddle.titlePrefix': '[小馬 {sec}s]',
     'notify.riddle.title': '【緊急】小馬答題出現！',
     'notify.riddle.body': '偵測到 Riddlemaster 小馬答題，請立即返回分頁作答！',
     'notify.test.title': 'HV 助手通知測試',
     'notify.test.body': '如果您看到此通知，代表桌面通知功能運作正常。',
-
-    // 維護倒數
     'maintain.title': '[維護] {remain}',
   });
 
@@ -437,18 +400,19 @@
     history: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></svg>',
     alarm: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 22c1.1 0 2-.9 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/></svg>',
     volumeOff: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.796 8.796 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z"/></svg>',
-    drag: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 18c0 1.1-.9 2-2 2s-2-.9-2-2 .9-2 2-2 2 .9 2 2zm-2-8c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0-6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm6 4c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>',
     refresh: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>',
     theme: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>',
+    sun: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0-5a1 1 0 0 0-1 1v2a1 1 0 0 0 2 0V3a1 1 0 0 0-1-1zm0 17a1 1 0 0 0-1 1v2a1 1 0 0 0 2 0v-2a1 1 0 0 0-1-1zM4.22 5.64l1.42 1.42a1 1 0 1 0 1.41-1.41L5.64 4.22a1 1 0 0 0-1.42 1.42zm12.72 12.72 1.42 1.42a1 1 0 1 0 1.41-1.41l-1.42-1.42a1 1 0 0 0-1.41 1.41zM2 12a1 1 0 0 0 1 1h2a1 1 0 0 0 0-2H3a1 1 0 0 0-1 1zm17 0a1 1 0 0 0 1 1h2a1 1 0 0 0 0-2h-2a1 1 0 0 0-1 1zM5.64 19.78l1.42-1.42a1 1 0 1 0-1.41-1.41l-1.42 1.42a1 1 0 0 0 1.41 1.41zM18.36 7.05l1.42-1.42a1 1 0 1 0-1.41-1.41l-1.42 1.42a1 1 0 0 0 1.41 1.41z"/></svg>',
+    reset: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/></svg>',
     openInNew: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"/></svg>',
-    copy: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>',
     trash: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>',
     warning: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>',
-    download: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg>',
-    upload: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 20h14v-2H5v2zm0-10h4v6h6v-6h4l-7-7-7 7z"/></svg>',
     quiz: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-1 9H9V9h10v2zm-4 4H9v-2h6v2zm4-8H9V5h10v2z"/></svg>',
     image: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></svg>',
     zoomIn: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14zm.5-7H9v2H7v1h2v2h1v-2h2V9h-2V7z"/></svg>',
+    compact: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 11h16v2H4z"/></svg>',
+    eye: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg>',
+    eyeOff: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46A11.804 11.804 0 0 0 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78 3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z"/></svg>',
   });
 
   // ============================================================================
@@ -973,8 +937,16 @@
     constructor() {
       this.hasGM = typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
       this.listeners = new Set();
+      this._subscribed = false;
+      this.encounterCache = null;
+      this.encounterCacheDay = null;
       this.riddleDB = new RiddleIndexedDB();
       this.riddleCache = [];
+    }
+
+    invalidateEncounterCache() {
+      this.encounterCache = null;
+      this.encounterCacheDay = null;
     }
 
     _normalize(val) {
@@ -1117,6 +1089,7 @@
         riddleAnswerTime: Utils.clamp(Math.round(Number(opt.riddleAnswerTime ?? 5)), 0, 120),
         riddleAnswerChoose: Utils.clamp(Math.round(Number(opt.riddleAnswerChoose ?? 0)), 0, LIMITS.MAX_RIDDLE_ANSWERS),
         themeMode: opt.themeMode === 'dark' ? 'dark' : 'light',
+        compactCard: Boolean(opt.compactCard),
       };
     }
 
@@ -1165,12 +1138,18 @@
       return Array.from(byKey.values()).sort((a, b) => b.time - a.time);
     }
 
-    // 取得近 3 日全部遭遇戰記錄（同步整合 GM encounter、GM hvER_encounter 與 localStorage hvER_encounter）
-    getAllEncounters(now = TimeUtils.now()) {
-      const gmList = this.gmGet(STORAGE_KEYS.ENCOUNTER, []);
+    // 取得近 3 日全部遭遇戰記錄（整合 GM hvER_encounter 與 localStorage hvER_encounter，具同日記憶體快取）
+    getAllEncounters(now = TimeUtils.now(), { force = false } = {}) {
+      const dayKey = TimeUtils.getUTCDateKey(now);
+      if (!force && this.encounterCache !== null && this.encounterCacheDay === dayKey) {
+        return this.encounterCache;
+      }
       const gmHvErList = this.gmGet(STORAGE_KEYS.HVER_ENCOUNTER, []);
       const localList = this.localGetJson(STORAGE_KEYS.HVER_ENCOUNTER, []);
-      return this._mergeEncounterLists([gmList, gmHvErList, localList], now);
+      const merged = this._mergeEncounterLists([gmHvErList, localList], now);
+      this.encounterCache = merged;
+      this.encounterCacheDay = dayKey;
+      return merged;
     }
 
     // 取得今日 (UTC+0) 遭遇戰記錄（供每日 24 場上限與 30 分鐘冷卻計算使用）
@@ -1178,28 +1157,27 @@
       return this.getAllEncounters(now).filter((e) => TimeUtils.isSameUTCDay(e.time, now));
     }
 
-    // 將合併後的近 3 日遭遇戰記錄同步寫入 Tampermonkey Config（encounter 與 hvER_encounter）以及 localStorage['hvER_encounter']
+    // 將合併後的近 3 日遭遇戰記錄同步寫入 GM hvER_encounter 與 localStorage['hvER_encounter']
     saveEncounters(records, { replace = false, now = TimeUtils.now() } = {}) {
       const merged = replace
         ? this._mergeEncounterLists([records], now)
         : this._mergeEncounterLists([
-            this.gmGet(STORAGE_KEYS.ENCOUNTER, []),
             this.gmGet(STORAGE_KEYS.HVER_ENCOUNTER, []),
             this.localGetJson(STORAGE_KEYS.HVER_ENCOUNTER, []),
             records,
           ], now);
 
-      this.gmSet(STORAGE_KEYS.ENCOUNTER, merged);
+      this.encounterCache = merged;
+      this.encounterCacheDay = TimeUtils.getUTCDateKey(now);
       this.gmSet(STORAGE_KEYS.HVER_ENCOUNTER, merged);
       this.localSetJson(STORAGE_KEYS.HVER_ENCOUNTER, merged);
       return merged;
     }
 
-    // 啟動時同步既有 localStorage 與 Tampermonkey（encounter 與 hvER_encounter）並補齊 lastEH
+    // 啟動時同步既有 localStorage 與 GM hvER_encounter 並補齊 lastEH
     syncInitialEncounters(now = TimeUtils.now()) {
-      const merged = this.getAllEncounters(now);
+      const merged = this.getAllEncounters(now, { force: true });
       if (merged.length > 0) {
-        this.gmSet(STORAGE_KEYS.ENCOUNTER, merged);
         this.gmSet(STORAGE_KEYS.HVER_ENCOUNTER, merged);
         this.localSetJson(STORAGE_KEYS.HVER_ENCOUNTER, merged);
 
@@ -1213,7 +1191,8 @@
     }
 
     clearEncounters() {
-      this.gmSet(STORAGE_KEYS.ENCOUNTER, []);
+      this.encounterCache = [];
+      this.encounterCacheDay = TimeUtils.getUTCDateKey(TimeUtils.now());
       this.gmSet(STORAGE_KEYS.HVER_ENCOUNTER, []);
       this.localSetJson(STORAGE_KEYS.HVER_ENCOUNTER, []);
       this.gmSet(STORAGE_KEYS.LAST_EH, 0);
@@ -1605,7 +1584,13 @@
 
     subscribeChanges(callback) {
       this.listeners.add(callback);
+      if (this._subscribed) return;
+      this._subscribed = true;
+
       const notify = (key) => {
+        if (key === STORAGE_KEYS.HVER_ENCOUNTER || key === STORAGE_KEYS.LAST_EH) {
+          this.invalidateEncounterCache();
+        }
         for (const fn of this.listeners) {
           try { fn(key); } catch (err) { console.error(err); }
         }
@@ -1614,7 +1599,6 @@
       if (typeof GM_addValueChangeListener === 'function') {
         const watchedKeys = [
           STORAGE_KEYS.OPTION,
-          STORAGE_KEYS.ENCOUNTER,
           STORAGE_KEYS.HVER_ENCOUNTER,
           STORAGE_KEYS.LAST_EH,
           STORAGE_KEYS.PAUSED,
@@ -1630,7 +1614,7 @@
 
       window.addEventListener('storage', (ev) => {
         if (ev.key === STORAGE_KEYS.HVER_ENCOUNTER) {
-          notify(STORAGE_KEYS.ENCOUNTER);
+          notify(STORAGE_KEYS.HVER_ENCOUNTER);
         } else if (ev.key === STORAGE_KEYS.OPTION) {
           notify(STORAGE_KEYS.OPTION);
         } else if (ev.key === STORAGE_KEYS.PAUSED) {
@@ -1748,7 +1732,7 @@
     },
 
     isIsekai(loc = window.location) {
-      return loc.pathname.includes('/isekai/');
+      return /^\/isekai(\/|$)/i.test(loc.pathname);
     },
 
     isPersistent(loc = window.location) {
@@ -2272,8 +2256,8 @@
       };
     }
 
-    // 計算遭遇戰完整快照（供 UI 浮動卡片、近 3 日記錄頁與自動觸發邏輯共用）
-    getSnapshot(now = TimeUtils.now()) {
+    // 計算遭遇戰快照（高頻 tick 可關閉 includeSummaries 以跳過 3 日摘要重算）
+    getSnapshot(now = TimeUtils.now(), { includeSummaries = true } = {}) {
       const option = this.getOption();
       const allRecords = this.storage.getAllEncounters(now);
       const records = allRecords.filter((e) => TimeUtils.isSameUTCDay(e.time, now));
@@ -2312,9 +2296,13 @@
         ? Math.max(0, pendingRecord.time + TIME.ENCOUNTER_CD - now)
         : 0;
 
-      const recentDays = TimeUtils.getRecentUTCDateKeys(LIMITS.RETENTION_DAYS, now);
-      const dailySummaries = recentDays.map((meta) => this._buildDaySummary(meta, allRecords, now));
-      const totalMissed3Days = dailySummaries.reduce((sum, d) => sum + d.missedCount, 0);
+      let dailySummaries = [];
+      let totalMissed3Days = missedCount;
+      if (includeSummaries) {
+        const recentDays = TimeUtils.getRecentUTCDateKeys(LIMITS.RETENTION_DAYS, now);
+        dailySummaries = recentDays.map((meta) => this._buildDaySummary(meta, allRecords, now));
+        totalMissed3Days = dailySummaries.reduce((sum, d) => sum + d.missedCount, 0);
+      }
 
       const inBattle = PageContext.isInBattle();
       const isIsekai = PageContext.isIsekai();
@@ -2450,7 +2438,7 @@
     _tick() {
       if (this.navigating) return;
       const option = this.getOption();
-      let snap = this.getSnapshot();
+      let snap = this.getSnapshot(TimeUtils.now(), { includeSummaries: false });
 
       // 嚴格遵守規則：
       // 1. 異世界中停用觸發遭遇戰，僅繼續倒數
@@ -2468,7 +2456,7 @@
             if (option.encounterDelay > 0) {
               if (this.extraDelayStart === null) {
                 this.extraDelayStart = TimeUtils.now();
-                snap = this.getSnapshot();
+                snap = this.getSnapshot(TimeUtils.now(), { includeSummaries: false });
               } else if (snap.extraDelayRemainingMs <= 0) {
                 this.extraDelayStart = null;
                 this._goToEHEncounter();
@@ -2700,6 +2688,22 @@
         } catch { /* ignore */ }
       }
     }
+
+    destroy() {
+      this.stop();
+      if (this.unlockBinding) {
+        this.unlockBinding.dispose();
+        this.unlockBinding = null;
+      }
+      if (this.alarmChannel) {
+        try { this.alarmChannel.close(); } catch { /* ignore */ }
+        this.alarmChannel = null;
+      }
+      if (this.fallbackCtx) {
+        try { this.fallbackCtx.close(); } catch { /* ignore */ }
+        this.fallbackCtx = null;
+      }
+    }
   }
 
   // ============================================================================
@@ -2810,6 +2814,114 @@
       this.boundForms = new WeakSet();
       this.boundCheckboxes = new WeakSet();
       this.boundSubmitButtons = new WeakSet();
+      this.eventListeners = new Set();
+      this.activeMeta = null;
+      this.activeImagePromise = null;
+      this._resolvePendingImage = null;
+      this.endedEmittedForRecordId = null;
+      this._suppressDomSelectionEmit = false;
+    }
+
+    onEvent(listener) {
+      if (typeof listener !== 'function') return () => {};
+      this.eventListeners.add(listener);
+      return () => this.eventListeners.delete(listener);
+    }
+
+    _emitEvent(payload) {
+      for (const listener of this.eventListeners) {
+        try {
+          listener(payload);
+        } catch (err) {
+          console.warn(`[${SCRIPT_PREFIX}] Riddle event listener error:`, err);
+        }
+      }
+    }
+
+    getActiveRiddleSnapshot() {
+      if (!this.riddleActive || !this.activeMeta) return null;
+      const { options, selectedOptions } = this._extractRiddleOptions(document);
+      return {
+        ...this.activeMeta,
+        options: options.length > 0 ? options : this.activeMeta.options,
+        selectedOptions,
+        remainingSec: this.remainingSec,
+        submitted: this.riddleSubmitted,
+        imagePromise: this.activeImagePromise,
+      };
+    }
+
+    setRiddleSelection(selectedValues, source = 'remote') {
+      if (!this.riddleActive || this.riddleSubmitted) {
+        return { ok: false, reason: 'inactive', selectedOptions: [] };
+      }
+      const checkboxes = DomFinder.findRiddleCheckboxes(document);
+      if (checkboxes.length === 0) {
+        return { ok: false, reason: 'no_checkboxes', selectedOptions: [] };
+      }
+      const targetSet = new Set(
+        (Array.isArray(selectedValues) ? selectedValues : [])
+          .map((v) => String(v || '').trim().toLowerCase())
+          .filter(Boolean)
+          .slice(0, LIMITS.MAX_RIDDLE_ANSWERS),
+      );
+
+      this._suppressDomSelectionEmit = true;
+      try {
+        for (const cb of checkboxes) {
+          const val = String(cb.value || '').trim().toLowerCase();
+          const shouldCheck = targetSet.has(val);
+          if (cb.checked !== shouldCheck) {
+            cb.checked = shouldCheck;
+            cb.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        }
+        try {
+          if (typeof unsafeWindow !== 'undefined' && typeof unsafeWindow.check_submit_button === 'function') {
+            unsafeWindow.check_submit_button();
+          }
+        } catch { /* ignore */ }
+      } finally {
+        this._suppressDomSelectionEmit = false;
+      }
+
+      const { options, selectedOptions } = this._extractRiddleOptions(document);
+      if (this.activeMeta) {
+        this.activeMeta.options = options.length > 0 ? options : this.activeMeta.options;
+        this.activeMeta.selectedOptions = selectedOptions;
+      }
+      if (this.activeRecordId) {
+        this.storage.updateRiddleRecord(this.activeRecordId, {
+          signature: this.activeSignature,
+          options,
+          selectedOptions,
+        });
+        this.lastRecordUpdateAt = TimeUtils.now();
+      }
+      this._emitEvent({
+        type: 'riddle:selection',
+        recordId: this.activeRecordId,
+        signature: this.activeSignature,
+        selectedOptions,
+        source,
+      });
+      return { ok: true, selectedOptions };
+    }
+
+    submitRiddleRemote(submitMode = 'telegram') {
+      if (!this.riddleActive || this.riddleSubmitted) {
+        return { ok: false, reason: 'inactive' };
+      }
+      const checkboxes = DomFinder.findRiddleCheckboxes(document);
+      const checked = checkboxes.filter((cb) => cb.checked);
+      if (checked.length === 0 || checked.length > LIMITS.MAX_RIDDLE_ANSWERS) {
+        return { ok: false, reason: 'invalid_count', count: checked.length };
+      }
+      const chosenValues = checked.map((cb) => String(cb.value || '').trim()).filter(Boolean);
+      const submitBtn = DomFinder.findRiddleSubmitButton(document);
+      this._markRiddleSubmitted(submitMode, chosenValues);
+      const submitted = this._submitRiddleForm(submitBtn);
+      return { ok: submitted, selectedOptions: chosenValues };
     }
 
     // 處理彈窗答題完成後的自動關閉與原視窗重整
@@ -2992,12 +3104,26 @@
       };
     }
 
+    _settlePendingImage(blob) {
+      if (typeof this._resolvePendingImage === 'function') {
+        const resolve = this._resolvePendingImage;
+        this._resolvePendingImage = null;
+        resolve(blob || null);
+      }
+    }
+
     async _captureAndSaveImage(imgEl, recordId, signature) {
-      if (!imgEl || !recordId) return;
+      if (!imgEl || !recordId) {
+        this._settlePendingImage(null);
+        return null;
+      }
       this.imgCaptureStarted = true;
       try {
         const captured = await this._captureImageAsBlobData(imgEl);
-        if (!captured) return;
+        if (!captured) {
+          this._settlePendingImage(null);
+          return null;
+        }
         this.storage.updateRiddleRecord(recordId, {
           signature,
           imgSrc: captured.imgSrc,
@@ -3006,23 +3132,51 @@
           imgSize: captured.imgSize,
           imgEvicted: false,
         });
+        if (this.activeMeta && this.activeMeta.recordId === recordId) {
+          this.activeMeta.imgBlob = captured.imgBlob;
+          this.activeMeta.imgSrc = captured.imgSrc;
+        }
         this.lastRecordUpdateAt = TimeUtils.now();
         this._emitState();
+        this._settlePendingImage(captured.imgBlob);
+        this._emitEvent({
+          type: 'riddle:image',
+          recordId,
+          signature,
+          imgBlob: captured.imgBlob,
+          imgMimeType: captured.imgMimeType,
+          imgSize: captured.imgSize,
+          imgSrc: captured.imgSrc,
+        });
+        return captured.imgBlob;
       } catch (err) {
         console.warn(`[${SCRIPT_PREFIX}] Failed to capture riddle image blob:`, err);
+        this._settlePendingImage(null);
+        return null;
       }
     }
 
     _bindRiddleInteractionListeners(recordId, signature) {
       const updateCheckedSelection = () => {
-        if (!recordId || this.riddleSubmitted) return;
+        if (!recordId || this.riddleSubmitted || this._suppressDomSelectionEmit) return;
         const { options, selectedOptions } = this._extractRiddleOptions(document);
+        if (this.activeMeta && this.activeMeta.recordId === recordId) {
+          this.activeMeta.options = options.length > 0 ? options : this.activeMeta.options;
+          this.activeMeta.selectedOptions = selectedOptions;
+        }
         this.storage.updateRiddleRecord(recordId, {
           signature,
           options,
           selectedOptions,
         });
         this.lastRecordUpdateAt = TimeUtils.now();
+        this._emitEvent({
+          type: 'riddle:selection',
+          recordId,
+          signature,
+          selectedOptions,
+          source: 'dom',
+        });
       };
 
       const checkboxes = DomFinder.findRiddleCheckboxes(document);
@@ -3069,6 +3223,23 @@
           submittedAt: TimeUtils.now(),
         });
         this.lastRecordUpdateAt = TimeUtils.now();
+        if (this.endedEmittedForRecordId !== this.activeRecordId) {
+          this.endedEmittedForRecordId = this.activeRecordId;
+          this._emitEvent({
+            type: 'riddle:ended',
+            recordId: this.activeRecordId,
+            signature: this.activeSignature || this.submittedSignature,
+            world: this.activeMeta?.world || (PageContext.isIsekai() ? 'isekai' : 'persistent'),
+            worldLabel: this.activeMeta?.worldLabel || (PageContext.isIsekai() ? t('card.worldIsekai') : t('card.worldPersistent')),
+            battleType: this.activeMeta?.battleType || BATTLE_TYPES.UNKNOWN,
+            battleTypeLabel: this.activeMeta?.battleTypeLabel || t('riddle.battleType.unknown'),
+            options: this.activeMeta?.options || [],
+            selectedOptions: finalSelected,
+            status: 'submitted',
+            submitMode,
+            time: TimeUtils.now(),
+          });
+        }
       }
 
       this.audioAlarm.stop();
@@ -3183,6 +3354,23 @@
       const recordId = existing ? existing.id : `rm_${now}_${Math.random().toString(36).slice(2, 8)}`;
       this.activeRecordId = recordId;
       this.activeSignature = signature;
+      this.endedEmittedForRecordId = null;
+
+      const worldLabel = battleCtx.world === 'isekai' ? t('card.worldIsekai') : t('card.worldPersistent');
+      this.activeMeta = {
+        recordId,
+        signature,
+        world: battleCtx.world,
+        worldLabel,
+        battleType: battleCtx.battleType,
+        battleTypeLabel: battleCtx.battleTypeLabel,
+        battleUrl: battleCtx.battleUrl,
+        options,
+        selectedOptions,
+        imgSrc,
+        imgBlob: existing?.imgBlob || null,
+        time: existing ? existing.time : now,
+      };
 
       this.storage.upsertRiddleRecord({
         id: recordId,
@@ -3204,13 +3392,7 @@
       }, now);
       this.lastRecordUpdateAt = now;
 
-      if (imgEl && imgSrc && !existing?.imgBlob) {
-        this._captureAndSaveImage(imgEl, recordId, signature);
-      } else if (existing?.imgBlob) {
-        this.imgCaptureStarted = true;
-      }
-
-      // 若啟用彈窗答題且目前非彈窗本體，開啟獨立答題視窗
+      // 若啟用彈窗答題且目前非彈窗本體，開啟獨立答題視窗（交由彈窗擷取圖片與通知，避免母視窗重複執行）
       if (option.riddlePopup && !window.opener) {
         const popup = window.open(window.location.href, `riddleWindow_${battleCtx.world}`, 'resizable,scrollbars,width=1241,height=707');
         if (popup) {
@@ -3220,6 +3402,19 @@
         }
       }
 
+      this._settlePendingImage(null);
+      if (existing?.imgBlob) {
+        this.imgCaptureStarted = true;
+        this.activeImagePromise = Promise.resolve(existing.imgBlob);
+      } else if (imgEl && imgSrc) {
+        this.activeImagePromise = this._captureAndSaveImage(imgEl, recordId, signature);
+      } else {
+        this.activeImagePromise = new Promise((resolve) => {
+          this._resolvePendingImage = resolve;
+        });
+      }
+      this.activeMeta.imagePromise = this.activeImagePromise;
+
       // 綁定選項勾選與手動送出監聽，答題送出瞬間記錄選項、立即停止警報並鎖定本次答題避免重複警報
       this._bindRiddleInteractionListeners(recordId, signature);
 
@@ -3227,7 +3422,7 @@
       const initialRemaining = this.readRiddleRemainingSeconds();
       if (initialRemaining !== null) {
         this.remainingSec = initialRemaining;
-        document.title = `[小馬 ${initialRemaining}s] ${this.originalTitle.replace(/^\[小馬 \d+s\]\s*/, '')}`;
+        document.title = `${t('riddle.titlePrefix', { sec: initialRemaining })} ${this.originalTitle.replace(/^\[小馬 \d+s\]\s*/, '')}`;
       }
 
       // 觸發桌面通知
@@ -3242,6 +3437,14 @@
           onStopped: () => this._emitState(),
         });
       }
+
+      // 通知外掛模組（如 hvER_Telegram）小馬答題出現（夾帶 imagePromise 消除圖片競態）
+      this._emitEvent({
+        type: 'riddle:detected',
+        ...this.activeMeta,
+        remainingSec: this.remainingSec,
+        imagePromise: this.activeImagePromise,
+      });
 
       this._onRiddleTick();
     }
@@ -3266,7 +3469,7 @@
       const remaining = this.readRiddleRemainingSeconds();
       if (remaining !== null) {
         this.remainingSec = remaining;
-        document.title = `[小馬 ${remaining}s] ${this.originalTitle.replace(/^\[小馬 \d+s\]\s*/, '')}`;
+        document.title = `${t('riddle.titlePrefix', { sec: remaining })} ${this.originalTitle.replace(/^\[小馬 \d+s\]\s*/, '')}`;
 
         const option = this.getOption();
         if (!this.riddleSubmitted && remaining <= option.riddleAnswerTime) {
@@ -3277,22 +3480,45 @@
     }
 
     _onRiddleEnded() {
-      if (!this.riddleSubmitted && !this.handedOffToPopup && this.activeRecordId) {
-        const existing = this.storage.getAllRiddles().find((r) => r.id === this.activeRecordId);
+      const endedRecordId = this.activeRecordId;
+      const endedMeta = this.activeMeta;
+      const wasHandedOff = this.handedOffToPopup;
+      if (!this.riddleSubmitted && !wasHandedOff && endedRecordId) {
+        const existing = this.storage.getAllRiddles().find((r) => r.id === endedRecordId);
         if (existing && existing.status === 'pending') {
-          this.storage.updateRiddleRecord(this.activeRecordId, {
+          this.storage.updateRiddleRecord(endedRecordId, {
             status: 'unsubmitted',
             submitMode: 'unsubmitted',
           });
           this.lastRecordUpdateAt = TimeUtils.now();
+        }
+        if (this.endedEmittedForRecordId !== endedRecordId) {
+          this.endedEmittedForRecordId = endedRecordId;
+          this._emitEvent({
+            type: 'riddle:ended',
+            recordId: endedRecordId,
+            signature: endedMeta?.signature || this.activeSignature,
+            world: endedMeta?.world || (PageContext.isIsekai() ? 'isekai' : 'persistent'),
+            worldLabel: endedMeta?.worldLabel || (PageContext.isIsekai() ? t('card.worldIsekai') : t('card.worldPersistent')),
+            battleType: endedMeta?.battleType || BATTLE_TYPES.UNKNOWN,
+            battleTypeLabel: endedMeta?.battleTypeLabel || t('riddle.battleType.unknown'),
+            options: endedMeta?.options || [],
+            selectedOptions: existing?.selectedOptions || endedMeta?.selectedOptions || [],
+            status: 'unsubmitted',
+            submitMode: 'unsubmitted',
+            time: TimeUtils.now(),
+          });
         }
       }
       this.riddleActive = false;
       this.riddleSubmitted = false;
       this.handedOffToPopup = false;
       this.imgCaptureStarted = false;
+      this._settlePendingImage(null);
+      this.activeImagePromise = null;
       this.activeRecordId = null;
       this.activeSignature = null;
+      this.activeMeta = null;
       this.remainingSec = null;
       this.inlineTimingCache = null;
       this.imagePopup.close();
@@ -3564,10 +3790,10 @@
       });
     },
 
-    IconButton({ icon, title, onClick, active = false, danger = false, ref = null }) {
+    IconButton({ icon, title, onClick, active = false, danger = false, className = '', ref = null }) {
       return W.el('button', {
         type: 'button',
-        className: `m3-icon-btn${active ? ' is-active' : ''}${danger ? ' is-danger' : ''}`,
+        className: `m3-icon-btn${active ? ' is-active' : ''}${danger ? ' is-danger' : ''}${className ? ` ${className}` : ''}`,
         title,
         'aria-label': title,
         onClick,
@@ -3630,7 +3856,7 @@
       ]);
     },
 
-    SwitchListTile({ title, subtitle = '', checked = false, disabled = false, onChange }) {
+    SwitchListTile({ title, subtitle = '', badge = null, checked = false, disabled = false, onChange }) {
       const input = W.el('input', {
         type: 'checkbox',
         onChange: (e) => onChange(Boolean(e.target.checked)),
@@ -3639,7 +3865,12 @@
 
       return W.el('label', { className: `m3-tile${disabled ? ' is-disabled' : ''}` }, [
         W.el('div', { className: 'm3-tile-text' }, [
-          W.el('div', { className: 'm3-tile-title', text: title }),
+          badge
+            ? W.el('div', { className: 'm3-tile-title-row' }, [
+                W.el('div', { className: 'm3-tile-title', text: title }),
+                badge,
+              ])
+            : W.el('div', { className: 'm3-tile-title', text: title }),
           subtitle ? W.el('div', { className: 'm3-tile-subtitle', text: subtitle }) : null,
         ]),
         W.el('span', { className: 'm3-switch' }, [
@@ -3677,20 +3908,42 @@
       ]);
     },
 
-    TextFieldTile({ title, subtitle = '', value = '', placeholder = '', disabled = false, onChange }) {
+    TextFieldTile({ title, subtitle = '', value = '', placeholder = '', type = 'text', disabled = false, onChange }) {
+      const isPassword = type === 'password';
       const input = W.el('input', {
-        type: 'text',
-        className: 'm3-input m3-input--full',
+        type,
+        className: `m3-input m3-input--full${isPassword ? ' m3-input--with-toggle' : ''}`,
         value,
         placeholder,
+        autocomplete: 'off',
         onChange: (e) => onChange(e.target.value.trim()),
       });
+
+      let fieldNode = input;
+      if (isPassword) {
+        let revealed = false;
+        const eyeBtn = W.IconButton({
+          icon: 'eye',
+          title: t('app.togglePassword'),
+          className: 'm3-input-eye',
+          onClick: (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            revealed = !revealed;
+            input.type = revealed ? 'text' : 'password';
+            eyeBtn.innerHTML = `<span class="m3-icon m3-icon--sm">${revealed ? ICONS.eyeOff : ICONS.eye}</span>`;
+          },
+        });
+        eyeBtn.innerHTML = `<span class="m3-icon m3-icon--sm">${ICONS.eye}</span>`;
+        fieldNode = W.el('div', { className: 'm3-input-field-wrap' }, [input, eyeBtn]);
+      }
+
       return W.el('div', { className: `m3-tile m3-tile--column${disabled ? ' is-disabled' : ''}` }, [
         W.el('div', { className: 'm3-tile-text' }, [
           W.el('div', { className: 'm3-tile-title', text: title }),
           subtitle ? W.el('div', { className: 'm3-tile-subtitle', text: subtitle }) : null,
         ]),
-        input,
+        fieldNode,
       ]);
     },
 
@@ -3752,7 +4005,11 @@
       this.cardEl = null;
       this.scrimEl = null;
       this.pageViewport = null;
+      this.navRailEl = null;
       this.navItems = new Map();
+      this.navBadges = new Map();
+      this.customTabs = new Map();
+      this.logsLiveRefs = null;
       this.snackbarEl = null;
       this.snackbarTimer = null;
 
@@ -3834,6 +4091,15 @@
       });
       muteBtn.style.display = 'none';
 
+      const compactBtn = W.IconButton({
+        icon: 'compact',
+        title: t('card.compact'),
+        onClick: (e) => {
+          e.stopPropagation();
+          this.setCompactCard(true);
+        },
+      });
+
       const settingsBtn = W.IconButton({
         icon: 'settings',
         title: t('card.settings'),
@@ -3844,10 +4110,9 @@
       });
 
       this.cardEl = W.el('div', {
-        className: 'm3-floating-card',
+        className: `m3-floating-card${this.getOption().compactCard ? ' is-compact' : ''}`,
         title: t('card.dragHint'),
       }, [
-        W.el('div', { className: 'm3-drag-grip' }, [W.Icon('drag', 'sm')]),
         W.el('div', { className: 'm3-card-body' }, [
           W.el('div', { className: 'm3-card-top-row' }, [
             W.el('span', {
@@ -3867,66 +4132,92 @@
               ref: (el) => { this.cardRefs.dot = el; },
             }),
             W.el('span', {
+              className: 'm3-status-text',
               text: t('card.status.countdown'),
               ref: (el) => { this.cardRefs.status = el; },
             }),
           ]),
         ]),
-        W.el('div', { className: 'm3-card-actions' }, [muteBtn, pauseBtn, settingsBtn]),
+        W.el('div', { className: 'm3-card-actions' }, [muteBtn, pauseBtn, compactBtn, settingsBtn]),
       ]);
 
       this._bindCardDrag();
+      this.cardEl.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        this.storage.setCardPosition(null);
+        this._applyCardPosition();
+        this.showSnackBar(t('card.posReset'));
+      });
       this.root.appendChild(this.cardEl);
     }
 
+    setCompactCard(compact) {
+      const next = Boolean(compact);
+      this.updateOption({ compactCard: next });
+      if (this.cardEl) {
+        this.cardEl.classList.toggle('is-compact', next);
+        this._clampCardToViewport();
+      }
+    }
+
     _bindCardDrag() {
-      const onMouseDown = (e) => {
-        if (e.button !== 0) return;
+      const onPointerDown = (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
         // 點擊按鈕時不啟動拖曳
         if (e.target.closest('button')) return;
         e.preventDefault();
 
         const rect = this.cardEl.getBoundingClientRect();
         this.dragState = {
+          pointerId: e.pointerId,
           startX: e.clientX,
           startY: e.clientY,
           originLeft: rect.left,
           originTop: rect.top,
           moved: false,
         };
-
-        const onMouseMove = (moveEvent) => {
-          if (!this.dragState) return;
-          const dx = moveEvent.clientX - this.dragState.startX;
-          const dy = moveEvent.clientY - this.dragState.startY;
-          if (!this.dragState.moved && Math.hypot(dx, dy) < LIMITS.DRAG_THRESHOLD_PX) return;
-
-          this.dragState.moved = true;
-          this.cardEl.classList.add('is-dragging');
-          const nextPos = this._clampCoords(this.dragState.originLeft + dx, this.dragState.originTop + dy);
-          this.cardEl.style.left = `${nextPos.x}px`;
-          this.cardEl.style.top = `${nextPos.y}px`;
-          this.cardEl.style.right = 'auto';
-        };
-
-        const onMouseUp = () => {
-          window.removeEventListener('mousemove', onMouseMove);
-          window.removeEventListener('mouseup', onMouseUp);
-          if (!this.dragState) return;
-          const wasMoved = this.dragState.moved;
-          this.dragState = null;
-          this.cardEl.classList.remove('is-dragging');
-          if (wasMoved) {
-            const finalRect = this.cardEl.getBoundingClientRect();
-            this.storage.setCardPosition({ x: finalRect.left, y: finalRect.top });
-          }
-        };
-
-        window.addEventListener('mousemove', onMouseMove);
-        window.addEventListener('mouseup', onMouseUp);
+        try { this.cardEl.setPointerCapture(e.pointerId); } catch { /* ignore */ }
       };
 
-      this.cardEl.addEventListener('mousedown', onMouseDown);
+      const onPointerMove = (e) => {
+        if (!this.dragState || e.pointerId !== this.dragState.pointerId) return;
+        const dx = e.clientX - this.dragState.startX;
+        const dy = e.clientY - this.dragState.startY;
+        if (!this.dragState.moved && Math.hypot(dx, dy) < LIMITS.DRAG_THRESHOLD_PX) return;
+
+        this.dragState.moved = true;
+        this.cardEl.classList.add('is-dragging');
+        const nextPos = this._clampCoords(this.dragState.originLeft + dx, this.dragState.originTop + dy);
+        this.cardEl.style.left = `${nextPos.x}px`;
+        this.cardEl.style.top = `${nextPos.y}px`;
+        this.cardEl.style.right = 'auto';
+      };
+
+      const finishDrag = (e) => {
+        if (!this.dragState || e.pointerId !== this.dragState.pointerId) return;
+        const wasMoved = this.dragState.moved;
+        const pid = this.dragState.pointerId;
+        this.dragState = null;
+        this.cardEl.classList.remove('is-dragging');
+        try {
+          if (this.cardEl.hasPointerCapture?.(pid)) this.cardEl.releasePointerCapture(pid);
+        } catch { /* ignore */ }
+        if (wasMoved) {
+          const finalRect = this.cardEl.getBoundingClientRect();
+          this.storage.setCardPosition({ x: finalRect.left, y: finalRect.top });
+        } else if (e.type === 'pointerup') {
+          if (this.cardEl.classList.contains('is-compact')) {
+            this.setCompactCard(false);
+          } else {
+            this.openDialog('logs');
+          }
+        }
+      };
+
+      this.cardEl.addEventListener('pointerdown', onPointerDown);
+      this.cardEl.addEventListener('pointermove', onPointerMove);
+      this.cardEl.addEventListener('pointerup', finishDrag);
+      this.cardEl.addEventListener('pointercancel', finishDrag);
     }
 
     _clampCoords(x, y) {
@@ -3986,10 +4277,20 @@
         return btn;
       });
 
+      let themeBtnEl = null;
+      const syncThemeBtn = (mode) => {
+        if (!themeBtnEl) return;
+        const isDark = mode === 'dark';
+        themeBtnEl.innerHTML = `<span class="m3-icon">${isDark ? ICONS.sun : ICONS.theme}</span>`;
+        themeBtnEl.title = isDark ? t('app.themeLight') : t('app.themeDark');
+        themeBtnEl.setAttribute('aria-label', themeBtnEl.title);
+      };
+
+      const isDarkInit = this.getOption().themeMode === 'dark';
       const appBar = W.el('div', { className: 'm3-appbar' }, [
         W.el('div', { className: 'm3-appbar-title-group' }, [
           W.el('h2', { className: 'm3-appbar-title', text: t('app.title') }),
-          W.Chip({ label: t('app.version', { version: SCRIPT_VERSION }), tone: 'primary' }),
+          W.el('span', { className: 'm3-appbar-ver', text: t('app.version', { version: SCRIPT_VERSION }) }),
           W.Chip({
             label: PageContext.isIsekai() ? t('card.worldIsekai') : t('card.worldPersistent'),
             tone: PageContext.isIsekai() ? 'warning' : 'success',
@@ -3997,12 +4298,28 @@
         ]),
         W.el('div', { className: 'm3-appbar-actions' }, [
           W.IconButton({
-            icon: 'theme',
-            title: this.getOption().themeMode === 'dark' ? t('app.themeLight') : t('app.themeDark'),
+            icon: isDarkInit ? 'sun' : 'theme',
+            title: isDarkInit ? t('app.themeLight') : t('app.themeDark'),
+            className: 'm3-icon-btn--theme',
+            ref: (el) => { themeBtnEl = el; },
             onClick: () => {
               const nextTheme = this.getOption().themeMode === 'dark' ? 'light' : 'dark';
               this.updateOption({ themeMode: nextTheme });
               this.root.dataset.theme = nextTheme;
+              syncThemeBtn(nextTheme);
+            },
+          }),
+          W.IconButton({
+            icon: 'reset',
+            title: t('app.reset'),
+            onClick: () => {
+              if (!window.confirm(t('app.resetConfirm'))) return;
+              this.resetOption();
+              const nextTheme = this.getOption().themeMode;
+              this.root.dataset.theme = nextTheme;
+              syncThemeBtn(nextTheme);
+              this.renderActivePage();
+              this.showSnackBar(t('app.resetDone'));
             },
           }),
           W.IconButton({
@@ -4014,55 +4331,7 @@
       ]);
 
       this.pageViewport = W.el('div', { className: 'm3-page-viewport' });
-
-      const footer = W.el('div', { className: 'm3-footer' }, [
-        W.el('div', { className: 'm3-row' }, [
-          W.Button({
-            label: t('app.exportConfig'),
-            icon: 'download',
-            variant: 'outlined',
-            small: true,
-            onClick: () => this._exportConfig(),
-          }),
-          W.Button({
-            label: t('app.importConfig'),
-            icon: 'upload',
-            variant: 'outlined',
-            small: true,
-            onClick: () => this._importConfig(),
-          }),
-          W.Button({
-            label: t('app.resetCardPos'),
-            variant: 'tonal',
-            small: true,
-            onClick: () => {
-              this.storage.setCardPosition(null);
-              this._applyCardPosition();
-              this.showSnackBar(t('app.cardPosReset'));
-            },
-          }),
-        ]),
-        W.el('div', { className: 'm3-row' }, [
-          W.Button({
-            label: t('app.reset'),
-            variant: 'danger',
-            small: true,
-            onClick: () => {
-              if (!window.confirm(t('app.resetConfirm'))) return;
-              this.resetOption();
-              this.root.dataset.theme = this.getOption().themeMode;
-              this.renderActivePage();
-              this.showSnackBar(t('app.resetDone'));
-            },
-          }),
-          W.Button({
-            label: t('app.close'),
-            variant: 'filled',
-            small: true,
-            onClick: () => this.closeDialog(),
-          }),
-        ]),
-      ]);
+      this.navRailEl = W.el('nav', { className: 'm3-nav-rail' }, railChildren);
 
       const dialog = W.el('div', {
         className: 'm3-dialog',
@@ -4072,10 +4341,9 @@
       }, [
         appBar,
         W.el('div', { className: 'm3-scaffold-body' }, [
-          W.el('nav', { className: 'm3-nav-rail' }, railChildren),
+          this.navRailEl,
           this.pageViewport,
         ]),
-        footer,
       ]);
 
       this.scrimEl = W.el('div', {
@@ -4124,9 +4392,77 @@
       this.renderActivePage({ resetScroll: true });
     }
 
-    renderActivePage({ resetScroll = false } = {}) {
+    setTabBadge(tabId, badge = null) {
+      const btn = this.navItems.get(tabId);
+      if (!btn) {
+        if (badge) this.navBadges.set(tabId, badge);
+        else this.navBadges.delete(tabId);
+        return;
+      }
+      const pill = btn.querySelector('.m3-nav-pill');
+      if (!pill) return;
+      const existing = pill.querySelector('.m3-nav-badge');
+      if (existing) existing.remove();
+      if (!badge || (!badge.dot && !badge.text)) {
+        this.navBadges.delete(tabId);
+        return;
+      }
+      this.navBadges.set(tabId, badge);
+      pill.appendChild(W.el('span', {
+        className: `m3-nav-badge${badge.dot ? ' m3-nav-badge--dot' : ''}`,
+        dataset: { tone: badge.tone || 'primary' },
+        text: badge.dot ? '' : String(badge.text),
+      }));
+    }
+
+    _syncBuiltinBadges(snap = null) {
+      const s = snap || this.lastSnap;
+      if (s) {
+        this.setTabBadge('logs', s.pendingRecord ? { dot: true, tone: 'error' } : null);
+      }
+      const todayKey = TimeUtils.getLocalDateKey(TimeUtils.now());
+      const todayRiddles = this.storage.getAllRiddles().filter((r) => TimeUtils.getLocalDateKey(r.time) === todayKey).length;
+      this.setTabBadge('riddleLogs', todayRiddles > 0 ? { text: todayRiddles > 99 ? '99+' : String(todayRiddles), tone: 'primary' } : null);
+    }
+
+    registerTab({ id, icon = null, iconSvg = '', label, render }) {
+      if (!id || typeof render !== 'function') return false;
+      this.customTabs.set(id, { id, icon, iconSvg, label: String(label || id), render });
+      if (this.navRailEl && !this.navItems.has(id)) {
+        const iconNode = iconSvg
+          ? W.el('span', { className: 'm3-icon', html: iconSvg, 'aria-hidden': 'true' })
+          : W.Icon(icon || 'settings');
+        const btn = W.el('button', {
+          type: 'button',
+          className: `m3-nav-item${this.activeTab === id ? ' is-selected' : ''}`,
+          onClick: () => this.selectTab(id),
+        }, [
+          W.el('span', { className: 'm3-nav-pill' }, [iconNode]),
+          W.el('span', { className: 'm3-nav-label', text: String(label || id) }),
+        ]);
+        this.navItems.set(id, btn);
+        this.navRailEl.appendChild(btn);
+        if (this.navBadges.has(id)) {
+          this.setTabBadge(id, this.navBadges.get(id));
+        }
+      }
+      if (this.isOpen && this.activeTab === id) {
+        this.renderActivePage();
+      }
+      return true;
+    }
+
+    refreshTab(id) {
+      if (this.isOpen && this.activeTab === id) {
+        this.renderActivePage();
+      }
+    }
+
+    renderActivePage({ resetScroll = false, animate = resetScroll } = {}) {
       if (!this.pageViewport) return;
       const prevScrollTop = resetScroll ? 0 : this.pageViewport.scrollTop;
+      this.pageViewport.dataset.noAnim = animate ? '0' : '1';
+      this.logsLiveRefs = null;
       this._revokeRiddleObjectUrls();
       this.pageViewport.innerHTML = '';
       if (this.activeTab === 'encounter') {
@@ -4137,6 +4473,17 @@
         this._renderRiddleSettingsPage();
       } else if (this.activeTab === 'riddleLogs') {
         this._renderRiddleLogsPage();
+      } else if (this.customTabs.has(this.activeTab)) {
+        const tabDef = this.customTabs.get(this.activeTab);
+        try {
+          tabDef.render(this.pageViewport, {
+            W,
+            showSnackBar: (msg) => this.showSnackBar(msg),
+            rerender: () => this.renderActivePage(),
+          });
+        } catch (err) {
+          console.error(`[${SCRIPT_PREFIX}] Custom tab "${this.activeTab}" render error:`, err);
+        }
       }
       this.pageViewport.scrollTop = prevScrollTop;
     }
@@ -4284,26 +4631,64 @@
       for (const node of children) this.pageViewport.appendChild(node);
     }
 
-    // ---------- 獨立頁面 2：遭遇戰記錄檢視（近 3 日 UTC+0 + 詳細統計） ----------
+    // ---------- 獨立頁面 2：遭遇戰記錄檢視（近 3 日 UTC+0） ----------
     _renderEncounterLogsPage() {
       const snap = this.encounterService.getSnapshot();
       const pendingCount = snap.pendingRecord ? 1 : 0;
       const todayKey = snap.dailySummaries[0]?.dateKey || TimeUtils.getUTCDateKey(snap.now);
 
-      // 決定預設篩選：若今日尚無紀錄但近 3 日有歷史紀錄，自動切到「全部 3 日」避免畫面空白
+      // 若今日尚無紀錄但近 3 日有歷史紀錄，自動切到「全部 3 日」避免畫面空白
       let effectiveFilter = this.logDateFilter;
       if (effectiveFilter === 'auto') {
         effectiveFilter = (snap.records.length === 0 && snap.allRecords.length > 0) ? 'all' : todayKey;
       }
 
-      // 1) 今日進度 Hero Card
+      // 1) 動態漸層 Bento Hero 卡片（整合進度、冷卻、重置與異常狀態）
       const donePct = Utils.clamp((snap.completedCount / LIMITS.MAX_DAILY_ENCOUNTERS) * 100, 0, 100);
       const pendingPct = Utils.clamp((pendingCount / LIMITS.MAX_DAILY_ENCOUNTERS) * 100, 0, 100 - donePct);
       const missedPct = Utils.clamp((snap.missedCount / LIMITS.MAX_DAILY_ENCOUNTERS) * 100, 0, 100 - donePct - pendingPct);
 
+      this.logsLiveRefs = {};
+      const heroPills = [
+        W.el('span', {
+          className: 'm3-hero-pill',
+          text: snap.isDailyMax
+            ? t('logs.stat.nextEtaMax')
+            : `${t('logs.stat.nextEta')} ${TimeUtils.formatDuration(snap.cdMs)}`,
+          ref: (el) => { this.logsLiveRefs.nextEtaPill = el; },
+        }),
+        W.el('span', {
+          className: 'm3-hero-pill',
+          text: `${t('logs.stat.nextReset')} ${TimeUtils.formatDurationHMS(snap.nextResetMs)}`,
+          ref: (el) => { this.logsLiveRefs.nextResetPill = el; },
+        }),
+      ];
+      if (pendingCount > 0) {
+        heroPills.push(W.el('span', {
+          className: 'm3-hero-pill',
+          text: `${t('logs.stat.pending')} ${TimeUtils.formatDuration(snap.pendingExpireRemainMs)}`,
+          ref: (el) => { this.logsLiveRefs.pendingPill = el; },
+        }));
+      }
+      if (snap.missedCount > 0) {
+        heroPills.push(W.Chip({
+          label: `${t('logs.stat.missed')} ${snap.missedCount}`,
+          tone: 'error',
+        }));
+      }
+      heroPills.push(W.el('span', {
+        className: 'm3-hero-pill',
+        text: snap.dawnTime
+          ? t('logs.hero.dawnDone', { time: TimeUtils.formatLocalTime(snap.dawnTime) })
+          : t('logs.hero.dawnNoneShort'),
+      }));
+
       const heroCard = W.el('div', { className: 'm3-hero-card' }, [
         W.el('div', { className: 'm3-hero-top' }, [
-          W.el('div', { className: 'm3-hero-title', text: `${t('logs.hero.title')} — ${t('logs.hero.progress', { completed: snap.completedCount, max: LIMITS.MAX_DAILY_ENCOUNTERS, rate: snap.completionRate })}` }),
+          W.el('div', { className: 'm3-hero-headline' }, [
+            W.el('span', { className: 'm3-hero-big-num', text: `${snap.completedCount} / ${LIMITS.MAX_DAILY_ENCOUNTERS}` }),
+            W.el('span', { className: 'm3-hero-title', text: `${t('logs.hero.title')} · ${snap.completionRate}%` }),
+          ]),
           W.Chip({
             label: snap.isDailyMax
               ? t('card.status.daily_max')
@@ -4314,73 +4699,14 @@
           }),
         ]),
         W.el('div', { className: 'm3-progress-track' }, [
-          W.el('div', { className: 'm3-progress-seg m3-progress-seg--done', style: { width: `${donePct}%` } }),
-          W.el('div', { className: 'm3-progress-seg m3-progress-seg--pending', style: { width: `${pendingPct}%` } }),
-          W.el('div', { className: 'm3-progress-seg m3-progress-seg--missed', style: { width: `${missedPct}%` } }),
+          donePct > 0 ? W.el('div', { className: 'm3-progress-seg m3-progress-seg--done', title: t('logs.progress.done', { count: snap.completedCount }), style: { width: `${donePct}%` } }) : null,
+          pendingPct > 0 ? W.el('div', { className: 'm3-progress-seg m3-progress-seg--pending', title: t('logs.progress.pending', { count: pendingCount }), style: { width: `${pendingPct}%` } }) : null,
+          missedPct > 0 ? W.el('div', { className: 'm3-progress-seg m3-progress-seg--missed', title: t('logs.progress.missed', { count: snap.missedCount }), style: { width: `${missedPct}%` } }) : null,
         ]),
-        W.el('div', { className: 'm3-hero-meta' }, [
-          W.Chip({
-            label: snap.dawnTime
-              ? t('logs.hero.dawnDone', { time: TimeUtils.formatLocalTime(snap.dawnTime) })
-              : t('logs.hero.dawnNone'),
-            tone: snap.dawnTime ? 'success' : 'neutral',
-          }),
-          W.Chip({
-            label: t('logs.hero.nextReset', { time: TimeUtils.formatShortLocalDateTime(snap.nextResetAtMs) }),
-            tone: 'neutral',
-          }),
-        ]),
+        W.el('div', { className: 'm3-hero-metrics' }, heroPills),
       ]);
 
-      // 2) 6 格平衡統計卡片（3x2 Grid）
-      const lastEHValue = snap.lastEH ? TimeUtils.formatShortLocalDateTime(snap.lastEH) : t('logs.stat.never');
-      const lastEHSub = snap.lastEH ? TimeUtils.formatRelativeAgo(snap.lastEH, snap.now) : t('logs.stat.neverSub');
-
-      const summaryGrid = W.el('div', { className: 'm3-stats-grid' }, [
-        W.StatCard({
-          label: t('logs.stat.completed'),
-          value: `${snap.completedCount} / ${LIMITS.MAX_DAILY_ENCOUNTERS}`,
-          subtitle: t('logs.stat.completedSub', { rate: snap.completionRate, triggered: snap.triggeredCount }),
-          tone: 'success',
-        }),
-        W.StatCard({
-          label: t('logs.stat.pending'),
-          value: String(pendingCount),
-          subtitle: pendingCount
-            ? t('logs.stat.pendingSubValid', { remain: TimeUtils.formatDuration(snap.pendingExpireRemainMs) })
-            : t('logs.stat.pendingSubNone'),
-          tone: pendingCount ? 'primary' : 'neutral',
-        }),
-        W.StatCard({
-          label: t('logs.stat.missed'),
-          value: String(snap.missedCount),
-          subtitle: t('logs.stat.missedSub', { total: snap.totalMissed3Days }),
-          tone: snap.missedCount > 0 ? 'error' : 'neutral',
-        }),
-        W.StatCard({
-          label: t('logs.stat.nextEta'),
-          value: snap.isDailyMax ? t('logs.na') : TimeUtils.formatDuration(snap.cdMs),
-          subtitle: snap.isDailyMax
-            ? t('logs.stat.nextEtaMax')
-            : t('logs.stat.nextEtaSub', { time: TimeUtils.formatLocalTime(snap.nextEncounterEtaMs) }),
-          tone: snap.cdMs <= snap.waitCDMs && !snap.isDailyMax ? 'warning' : 'primary',
-        }),
-        W.StatCard({
-          label: t('logs.stat.nextReset'),
-          value: TimeUtils.formatDurationHMS(snap.nextResetMs),
-          subtitle: t('logs.stat.nextResetSub', { time: TimeUtils.formatShortLocalDateTime(snap.nextResetAtMs) }),
-          tone: 'neutral',
-        }),
-        W.StatCard({
-          label: t('logs.stat.lastEH'),
-          value: lastEHValue,
-          subtitle: lastEHSub,
-          tone: snap.lastEH ? 'primary' : 'neutral',
-          small: true,
-        }),
-      ]);
-
-      // 3) 近 3 日每日摘要條（點擊可切換篩選）
+      // 2) 近 3 日每日摘要條（點擊單日篩選，再次點擊切換回全部 3 日）
       const dayCards = snap.dailySummaries.map((day) => {
         const isSelected = effectiveFilter === day.dateKey;
         const dDonePct = Utils.clamp((day.completedCount / LIMITS.MAX_DAILY_ENCOUNTERS) * 100, 0, 100);
@@ -4388,18 +4714,19 @@
         return W.el('button', {
           type: 'button',
           className: `m3-day-card${isSelected ? ' is-selected' : ''}`,
+          title: t('logs.day.clickHint'),
           onClick: () => {
-            this.logDateFilter = day.dateKey;
+            this.logDateFilter = isSelected ? 'all' : day.dateKey;
             this.renderActivePage();
           },
         }, [
           W.el('div', { className: 'm3-day-card-head' }, [
             W.el('span', { className: 'm3-day-card-title', text: `${t(day.labelKey)} (${day.shortDate})` }),
-            W.el('span', { className: 'm3-day-card-date', text: t('logs.day.count', { completed: day.completedCount, max: LIMITS.MAX_DAILY_ENCOUNTERS }) }),
+            W.el('span', { className: 'm3-day-card-date', text: `${day.completedCount}/${LIMITS.MAX_DAILY_ENCOUNTERS}` }),
           ]),
           W.el('div', { className: 'm3-day-mini-bar' }, [
-            W.el('div', { className: 'm3-progress-seg m3-progress-seg--done', style: { width: `${dDonePct}%` } }),
-            W.el('div', { className: 'm3-progress-seg m3-progress-seg--missed', style: { width: `${dMissedPct}%` } }),
+            dDonePct > 0 ? W.el('div', { className: 'm3-progress-seg m3-progress-seg--done', title: t('logs.progress.done', { count: day.completedCount }), style: { width: `${dDonePct}%` } }) : null,
+            dMissedPct > 0 ? W.el('div', { className: 'm3-progress-seg m3-progress-seg--missed', title: t('logs.progress.missed', { count: day.missedCount }), style: { width: `${dMissedPct}%` } }) : null,
           ]),
           W.el('div', { className: 'm3-day-card-metrics' }, [
             W.el('span', {
@@ -4414,7 +4741,7 @@
 
       const dayStrip = W.el('div', { className: 'm3-day-strip' }, dayCards);
 
-      // 4) 篩選晶片列 + 工具列
+      // 3) 篩選與精簡工具列
       const filteredRecords = effectiveFilter === 'all'
         ? snap.allRecords
         : snap.allRecords.filter((e) => TimeUtils.getUTCDateKey(e.time) === effectiveFilter);
@@ -4426,28 +4753,19 @@
             return matchedDay ? `${t(matchedDay.labelKey)} (${matchedDay.dateKey})` : effectiveFilter;
           })();
 
-      const filterChips = [
-        W.FilterChip({
-          label: `${t('logs.day.all')} (${snap.allRecords.length})`,
-          selected: effectiveFilter === 'all',
-          onClick: () => {
-            this.logDateFilter = 'all';
-            this.renderActivePage();
-          },
-        }),
-        ...snap.dailySummaries.map((day) => W.FilterChip({
-          label: `${t(day.labelKey)} ${day.shortDate} (${day.records.length})`,
-          selected: effectiveFilter === day.dateKey,
-          onClick: () => {
-            this.logDateFilter = day.dateKey;
-            this.renderActivePage();
-          },
-        })),
-      ];
-
       const toolbar = W.el('div', { className: 'm3-row m3-row--between' }, [
         W.SectionHeader(t('logs.section.list'), t('logs.section.listSub', { scope: scopeLabel, count: filteredRecords.length })),
         W.el('div', { className: 'm3-row' }, [
+          effectiveFilter !== 'all'
+            ? W.FilterChip({
+                label: t('logs.day.all'),
+                selected: false,
+                onClick: () => {
+                  this.logDateFilter = 'all';
+                  this.renderActivePage();
+                },
+              })
+            : null,
           W.Button({
             label: t('logs.action.refresh'),
             icon: 'refresh',
@@ -4458,23 +4776,6 @@
               this.updateEncounterView(this.encounterService.getSnapshot());
               this.renderActivePage();
               this.showSnackBar(t('logs.refreshed'));
-            },
-          }),
-          W.Button({
-            label: t('logs.action.import'),
-            icon: 'upload',
-            variant: 'outlined',
-            small: true,
-            onClick: () => this._importEncounterLogs(),
-          }),
-          W.Button({
-            label: t('logs.action.copy'),
-            icon: 'copy',
-            variant: 'outlined',
-            small: true,
-            onClick: () => {
-              Utils.copyToClipboard(JSON.stringify(snap.allRecords, null, 2));
-              this.showSnackBar(t('logs.copied'));
             },
           }),
           W.Button({
@@ -4511,22 +4812,33 @@
       if (filteredRecords.length === 0) {
         tableContent = W.el('div', { className: 'm3-empty-state', text: t('logs.empty') });
       } else {
-        const rows = filteredRecords.slice(0, LIMITS.MAX_LOG_DISPLAY).map((rec, i) => {
+        const rows = filteredRecords.slice(0, LIMITS.MAX_LOG_DISPLAY).map((rec) => {
           const isDawn = !rec.url;
           const isCompleted = !isDawn && Boolean(rec.encountered);
           const isPending = !isDawn && !rec.encountered && (snap.now - rec.time) < TIME.ENCOUNTER_CD;
           const utcDate = TimeUtils.getUTCDateKey(rec.time);
           const utcShort = TimeUtils.getUTCShortDate(rec.time);
 
-          let statusChip;
-          if (isDawn) {
-            statusChip = W.Chip({ label: t('logs.status.dawn'), tone: 'neutral' });
+          let statusCell;
+          if (isPending && !PageContext.isInBattle()) {
+            statusCell = W.Button({
+              label: t('logs.action.enter'),
+              icon: 'openInNew',
+              variant: 'filled',
+              small: true,
+              onClick: () => {
+                this.closeDialog();
+                this.encounterService.enterRecordUrl(rec.url);
+              },
+            });
+          } else if (isDawn) {
+            statusCell = W.Chip({ label: t('logs.status.dawn'), tone: 'neutral' });
           } else if (isCompleted) {
-            statusChip = W.Chip({ label: t('logs.status.completed'), tone: 'success' });
+            statusCell = W.Chip({ label: t('logs.status.completed'), tone: 'success' });
           } else if (isPending) {
-            statusChip = W.Chip({ label: t('logs.status.pending'), tone: 'primary' });
+            statusCell = W.Chip({ label: t('logs.status.pending'), tone: 'primary' });
           } else {
-            statusChip = W.Chip({ label: t('logs.status.expired'), tone: 'error' });
+            statusCell = W.Chip({ label: t('logs.status.expired'), tone: 'error' });
           }
 
           const enterNodes = [];
@@ -4545,28 +4857,13 @@
             ? TimeUtils.formatCompactElapsed(intervalMs)
             : t('logs.na');
 
-          const actionCell = isPending && !PageContext.isInBattle()
-            ? W.Button({
-                label: t('logs.action.enter'),
-                icon: 'openInNew',
-                variant: 'filled',
-                small: true,
-                onClick: () => {
-                  this.closeDialog();
-                  this.encounterService.enterRecordUrl(rec.url);
-                },
-              })
-            : W.el('span', { text: t('logs.na') });
-
           return W.el('tr', {}, [
-            W.el('td', { text: String(i + 1) }),
             W.el('td', { title: utcDate }, [W.Chip({ label: utcShort, tone: utcDate === todayKey ? 'primary' : 'neutral' })]),
             W.el('td', { text: isDawn ? t('logs.type.dawn') : t('logs.type.encounter', { num: perDayIndexMap.get(Utils.normalizeEncounterUrl(rec.url)) || '?' }) }),
             W.el('td', { text: TimeUtils.formatShortLocalDateTime(rec.time), title: TimeUtils.formatUTCTime(rec.time) }),
             W.el('td', {}, enterNodes),
             W.el('td', { text: intervalText }),
-            W.el('td', {}, [statusChip]),
-            W.el('td', {}, [actionCell]),
+            W.el('td', {}, [statusCell]),
           ]);
         });
 
@@ -4574,14 +4871,12 @@
           W.el('table', { className: 'm3-table' }, [
             W.el('thead', {}, [
               W.el('tr', {}, [
-                W.el('th', { text: t('logs.col.index') }),
                 W.el('th', { text: t('logs.col.utcDate') }),
                 W.el('th', { text: t('logs.col.type') }),
                 W.el('th', { text: t('logs.col.triggerTime') }),
                 W.el('th', { text: t('logs.col.enterTime') }),
                 W.el('th', { text: t('logs.col.interval') }),
                 W.el('th', { text: t('logs.col.status') }),
-                W.el('th', { text: t('logs.col.action') }),
               ]),
             ]),
             W.el('tbody', {}, rows),
@@ -4590,36 +4885,12 @@
       }
 
       const nodes = [
-        W.SectionHeader(t('logs.section.summary'), t('logs.section.summaryDesc')),
         heroCard,
-        summaryGrid,
-        W.SectionHeader(t('logs.section.days')),
         dayStrip,
         toolbar,
-        W.el('div', { className: 'm3-chip-bar' }, filterChips),
         W.Card({ children: [tableContent] }),
       ];
       for (const n of nodes) this.pageViewport.appendChild(n);
-    }
-
-    _importEncounterLogs() {
-      const raw = window.prompt(t('logs.importPrompt'));
-      if (!raw) return;
-      try {
-        const parsed = JSON.parse(raw);
-        if (!Array.isArray(parsed)) throw new Error('Expected array');
-        const merged = this.storage.saveEncounters(parsed);
-        this.storage.syncInitialEncounters();
-        this.updateEncounterView(this.encounterService.getSnapshot());
-        this.renderActivePage();
-        if (merged.length === 0) {
-          this.showSnackBar(t('logs.importEmpty'));
-        } else {
-          this.showSnackBar(t('logs.importSuccess', { count: merged.length }));
-        }
-      } catch {
-        this.showSnackBar(t('logs.importError'));
-      }
     }
 
     // ---------- 獨立頁面 3：小馬答題（Riddlemaster）設定 ----------
@@ -4633,7 +4904,7 @@
         this.renderActivePage();
       };
 
-      let watcherTone = 'info';
+      let watcherTone = 'neutral';
       let watcherMsg = t('riddle.watcher.standby');
       if (!opt.riddleEnabled) {
         watcherTone = 'warning';
@@ -4644,14 +4915,13 @@
       }
 
       const nodes = [
-        W.Callout({ tone: watcherTone, icon: 'alarm', body: watcherMsg }),
-
         W.SectionHeader(t('riddle.section.watcher')),
         W.Card({
           children: [
             W.SwitchListTile({
               title: t('riddle.enable.title'),
               subtitle: t('riddle.enable.desc'),
+              badge: W.Chip({ label: watcherMsg, tone: watcherTone }),
               checked: opt.riddleEnabled,
               onChange: (val) => updateAndNotify({ riddleEnabled: val }),
             }),
@@ -4819,39 +5089,6 @@
             }),
           ],
         }),
-
-        (() => {
-          const riddleCount = this.storage.getAllRiddles().length;
-          return W.el('div', { style: { display: 'contents' } }, [
-            W.SectionHeader(t('riddle.section.history')),
-            W.Card({
-              children: [
-                W.el('div', { className: 'm3-tile' }, [
-                  W.el('div', { className: 'm3-tile-text' }, [
-                    W.el('div', { className: 'm3-tile-title', text: t('nav.riddleLogs') }),
-                    W.el('div', { className: 'm3-tile-subtitle', text: t('riddle.history.desc', { count: riddleCount }) }),
-                  ]),
-                  W.Button({
-                    label: t('riddleLogs.action.viewRecords', { count: riddleCount }),
-                icon: 'quiz',
-                variant: 'tonal',
-                small: true,
-                    onClick: () => this.selectTab('riddleLogs'),
-                  }),
-                ]),
-              ],
-            }),
-          ]);
-        })(),
-
-        W.Callout({
-          tone: 'error',
-          icon: 'warning',
-          title: t('riddle.warning.title'),
-          body: t('riddle.warning.body'),
-          linkHref: URLS.RIDDLE_WIKI,
-          linkText: t('riddle.warning.link'),
-        }),
       ];
 
       for (const n of nodes) this.pageViewport.appendChild(n);
@@ -4872,6 +5109,9 @@
       const mode = rec.submitMode || rec.status;
       if (mode === 'manual') {
         return W.Chip({ label: t('riddleLogs.status.manual'), tone: 'success' });
+      }
+      if (mode === 'telegram') {
+        return W.Chip({ label: t('riddleLogs.status.telegram'), tone: 'success' });
       }
       if (mode === 'auto_checked') {
         return W.Chip({ label: t('riddleLogs.status.auto_checked'), tone: 'primary' });
@@ -4939,9 +5179,6 @@
               W.el('span', { className: 'm3-riddle-field-label', text: `${t('riddleLogs.field.options')}：` }),
               ...selectedNodes,
             ]),
-            rec.imgSrc
-              ? W.el('div', { className: 'm3-riddle-src', text: `${t('riddleLogs.field.imgSrc')}: ${rec.imgSrc}`, title: rec.imgSrc })
-              : null,
           ]),
         ]),
       ]);
@@ -5101,20 +5338,6 @@
             },
           }),
           W.Button({
-            label: t('riddleLogs.action.copy'),
-            icon: 'copy',
-            variant: 'outlined',
-            small: true,
-            onClick: () => {
-              const exportable = allRiddles.map((r) => ({
-                ...r,
-                imgBlob: r.imgBlob instanceof Blob ? `[Blob ${TimeUtils.formatBytes(r.imgBlob.size)} ${r.imgBlob.type}]` : null,
-              }));
-              Utils.copyToClipboard(JSON.stringify(exportable, null, 2));
-              this.showSnackBar(t('riddleLogs.copied'));
-            },
-          }),
-          W.Button({
             label: t('riddleLogs.action.clear'),
             icon: 'trash',
             variant: 'danger',
@@ -5211,12 +5434,7 @@
                 ...optionChips,
               ]),
               W.el('div', { className: 'm3-riddle-foot' }, [
-                W.el('div', {
-                  className: 'm3-riddle-src',
-                  text: rec.imgSrc ? `${t('riddleLogs.field.imgSrc')}: ${rec.imgSrc}` : `${t('riddleLogs.field.imgSrc')}: ${t('logs.na')}`,
-                  title: rec.imgSrc || '',
-                }),
-                blobStatusLabel ? W.Chip({ label: blobStatusLabel, tone: rec.imgEvicted ? 'warning' : 'neutral' }) : null,
+                blobStatusLabel ? W.Chip({ label: blobStatusLabel, tone: rec.imgEvicted ? 'warning' : 'neutral' }) : W.el('span'),
                 W.IconButton({
                   icon: 'trash',
                   title: t('riddleLogs.action.deleteOne'),
@@ -5235,13 +5453,6 @@
       }
 
       const nodes = [
-        W.SectionHeader(
-          t('riddleLogs.section.summary'),
-          `${t('riddleLogs.section.summaryDesc')}\n${t('riddleLogs.section.summaryHostNote', {
-            host: window.location.host,
-            altHost: PageContext.isAltHV() ? HOSTS.HV : HOSTS.ALT_HV,
-          })}`,
-        ),
         summaryGrid,
         toolbar,
         W.el('div', { className: 'm3-chip-bar' }, dayFilterChips),
@@ -5332,9 +5543,9 @@
         this.cardRefs.pauseBtn.classList.toggle('is-active', paused);
       }
 
-      // 提示資訊僅於每秒變化時更新，避免 80ms 精準倒數下重複拼接字串
+      // 提示資訊與導覽角標僅於每秒變化時更新，避免 80ms 精準倒數下重複操作 DOM
       const resetSec = Math.floor(snap.nextResetMs / TIME.SEC);
-      const tooltipKey = `${snap.lastEH}|${resetSec}`;
+      const tooltipKey = `${snap.lastEH}|${resetSec}|${Boolean(snap.pendingRecord)}`;
       if (this._lastTooltipKey !== tooltipKey) {
         this._lastTooltipKey = tooltipKey;
         const tooltipLines = [
@@ -5343,6 +5554,22 @@
           t('card.tooltip.utcReset', { remain: TimeUtils.formatDurationHMS(snap.nextResetMs) }),
         ];
         this.cardEl.title = tooltipLines.join('\n');
+        this._syncBuiltinBadges(snap);
+      }
+
+      // 若目前開啟「遭遇戰記錄」分頁，原地更新 Hero 倒數膠囊文字（不重繪整頁）
+      if (this.isOpen && this.activeTab === 'logs' && this.logsLiveRefs) {
+        if (this.logsLiveRefs.nextEtaPill) {
+          this.logsLiveRefs.nextEtaPill.textContent = snap.isDailyMax
+            ? t('logs.stat.nextEtaMax')
+            : `${t('logs.stat.nextEta')} ${TimeUtils.formatDuration(snap.cdMs)}`;
+        }
+        if (this.logsLiveRefs.nextResetPill) {
+          this.logsLiveRefs.nextResetPill.textContent = `${t('logs.stat.nextReset')} ${TimeUtils.formatDurationHMS(snap.nextResetMs)}`;
+        }
+        if (this.logsLiveRefs.pendingPill && snap.pendingRecord) {
+          this.logsLiveRefs.pendingPill.textContent = `${t('logs.stat.pending')} ${TimeUtils.formatDuration(snap.pendingExpireRemainMs)}`;
+        }
       }
     }
 
@@ -5350,6 +5577,7 @@
       this.lastRiddleState = rState;
       if (!this.cardEl) return;
       this.cardRefs.muteBtn.style.display = rState.alarmPlaying ? 'inline-flex' : 'none';
+      this.cardEl.dataset.alarm = rState.alarmPlaying ? '1' : '0';
       if (rState.active) {
         this._syncCardRiddlePriority();
       } else if (this.lastSnap) {
@@ -5357,6 +5585,7 @@
       }
       if (rState.lastRecordUpdateAt && rState.lastRecordUpdateAt !== this.lastRiddleRecordUpdateAt) {
         this.lastRiddleRecordUpdateAt = rState.lastRecordUpdateAt;
+        this._syncBuiltinBadges();
         if (this.isOpen && (this.activeTab === 'riddleLogs' || this.activeTab === 'riddle') && !this.lightboxEl) {
           this.renderActivePage();
         }
@@ -5369,29 +5598,6 @@
       this.cardRefs.dot.dataset.color = 'error';
       this.cardRefs.status.textContent = t('card.status.riddle_active', { sec });
       this.cardRefs.muteBtn.style.display = this.lastRiddleState.alarmPlaying ? 'inline-flex' : 'none';
-    }
-
-    _exportConfig() {
-      const json = JSON.stringify(this.getOption(), null, 2);
-      Utils.copyToClipboard(json);
-      this.showSnackBar(t('app.exportCopied'));
-    }
-
-    _importConfig() {
-      const raw = window.prompt(t('app.importPrompt'));
-      if (!raw) return;
-      try {
-        const parsed = JSON.parse(raw);
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          throw new Error('Invalid object');
-        }
-        this.updateOption(parsed);
-        this.root.dataset.theme = this.getOption().themeMode;
-        this.renderActivePage();
-        this.showSnackBar(t('app.importSuccess'));
-      } catch {
-        this.showSnackBar(t('app.importError'));
-      }
     }
   }
 
@@ -5517,6 +5723,31 @@
     });
     ui.mount();
 
+    // 9.5) 開放附加模組橋接介面（供 hvER_Telegram.user.js 等外掛掛載第 5 分頁與訂閱小馬事件）
+    const pluginBridge = Object.freeze({
+      version: SCRIPT_VERSION,
+      W,
+      ICONS,
+      RIDDLE_PONY_NAMES,
+      showSnackBar: (msg) => ui.showSnackBar(msg),
+      registerTab: (tabDef) => ui.registerTab(tabDef),
+      refreshTab: (tabId) => ui.refreshTab(tabId),
+      setTabBadge: (tabId, badge) => ui.setTabBadge(tabId, badge),
+      onRiddleEvent: (listener) => riddleService.onEvent(listener),
+      getActiveRiddle: () => riddleService.getActiveRiddleSnapshot(),
+      setRiddleSelection: (values, source = 'remote') => riddleService.setRiddleSelection(values, source),
+      submitRiddle: (submitMode = 'telegram') => riddleService.submitRiddleRemote(submitMode),
+      getRiddleHistory: () => storage.getAllRiddles(),
+      formatRiddleOptionLabel: (value, optionsList = []) => ui._formatRiddleOptionLabel(value, optionsList),
+    });
+    try {
+      const uw = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+      uw.__hvER = pluginBridge;
+    } catch { /* ignore */ }
+    try {
+      document.dispatchEvent(new CustomEvent('hvER:ready', { detail: { version: SCRIPT_VERSION } }));
+    } catch { /* ignore */ }
+
     // 10) 戰鬥頁面（恆定世界或異世界）啟動獨立小馬答題偵測執行緒
     riddleService.startWatcherIfBattle();
 
@@ -5549,7 +5780,7 @@
     window.addEventListener('beforeunload', () => {
       encounterService.destroy();
       riddleService.stopWatcher();
-      audioAlarm.stop();
+      audioAlarm.destroy();
       keepAlive.stop();
       if (ui) ui.destroy();
     });
