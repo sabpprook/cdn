@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [HV] 遭遇戰&小馬答題助手
 // @description  HentaiVerse 自動遭遇戰與小馬答題偵測腳本（Flutter + M3）
-// @version      1.2.8
+// @version      1.2.9
 // @namespace    https://github.com/sabpprook/
 // @include      http*://hentaiverse.org/*
 // @include      http*://alt.hentaiverse.org/*
@@ -12,6 +12,7 @@
 // @connect      hentaiverse.org
 // @connect      alt.hentaiverse.org
 // @connect      e-hentai.org
+// @connect      raw.githubusercontent.com
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_deleteValue
@@ -58,7 +59,7 @@
   const URLS = Object.freeze({
     EH_ENCOUNTER: 'https://e-hentai.org/news.php?encounter',
     DEFAULT_HV_ORIGIN: 'https://hentaiverse.org',
-    DEFAULT_RIDDLE_AUDIO: 'https://github.com/dodying/UserJs/raw/master/HentaiVerse/hvAutoAttack/Riddle.ogg',
+    DEFAULT_RIDDLE_AUDIO: 'https://raw.githubusercontent.com/sabpprook/cdn/main/HentaiVerse/Riddle.ogg',
     RIDDLE_WIKI: 'https://ehwiki.org/wiki/RiddleMaster/Chinese#.E6.AD.A3.E7.A2.BA.E6.88.96.E9.8C.AF.E8.AA.A4',
   });
 
@@ -832,8 +833,9 @@
 
   const RIDDLE_IDB = Object.freeze({
     DB_NAME: 'hvER_riddlemaster_db',
-    DB_VERSION: 1,
+    DB_VERSION: 2,
     STORE_NAME: 'records',
+    AUDIO_STORE_NAME: 'audio_cache',
   });
 
   class RiddleIndexedDB {
@@ -855,6 +857,9 @@
             const db = req.result;
             if (!db.objectStoreNames.contains(RIDDLE_IDB.STORE_NAME)) {
               db.createObjectStore(RIDDLE_IDB.STORE_NAME, { keyPath: 'id' });
+            }
+            if (!db.objectStoreNames.contains(RIDDLE_IDB.AUDIO_STORE_NAME)) {
+              db.createObjectStore(RIDDLE_IDB.AUDIO_STORE_NAME, { keyPath: 'url' });
             }
           };
           req.onsuccess = () => resolve(req.result);
@@ -931,6 +936,43 @@
         }
       });
     }
+
+    async getAudio(url) {
+      const db = await this._open();
+      if (!db || !url) return null;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(RIDDLE_IDB.AUDIO_STORE_NAME, 'readonly');
+          const req = tx.objectStore(RIDDLE_IDB.AUDIO_STORE_NAME).get(url);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
+      });
+    }
+
+    async putAudio(url, blob) {
+      const db = await this._open();
+      if (!db || !url || !(blob instanceof Blob) || blob.size === 0) return false;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(RIDDLE_IDB.AUDIO_STORE_NAME, 'readwrite');
+          tx.objectStore(RIDDLE_IDB.AUDIO_STORE_NAME).put({
+            url,
+            blob,
+            type: blob.type || '',
+            size: blob.size || 0,
+            updatedAt: Date.now(),
+          });
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+          tx.onabort = () => resolve(false);
+        } catch {
+          resolve(false);
+        }
+      });
+    }
   }
 
   class StorageService {
@@ -942,6 +984,14 @@
       this.encounterCacheDay = null;
       this.riddleDB = new RiddleIndexedDB();
       this.riddleCache = [];
+    }
+
+    async getCachedAudio(url) {
+      return this.riddleDB.getAudio(url);
+    }
+
+    async saveCachedAudio(url, blob) {
+      return this.riddleDB.putAudio(url, blob);
     }
 
     invalidateEncounterCache() {
@@ -2508,9 +2558,12 @@
   // ============================================================================
 
   class AudioAlarmController {
-    constructor(getOption) {
+    constructor(getOption, storage = null) {
       this.getOption = getOption;
+      this.storage = storage;
       this.audioEl = null;
+      this.cachedBlobUrl = null;
+      this.cachedBlobSrc = null;
       this.fallbackTimer = null;
       this.fallbackCtx = null;
       this.isPlaying = false;
@@ -2546,56 +2599,132 @@
       return audio;
     }
 
-    play({ loop = true, testUrl = null, onStopped = null } = {}) {
+    _revokeCachedBlobUrl() {
+      if (this.cachedBlobUrl) {
+        try { URL.revokeObjectURL(this.cachedBlobUrl); } catch { /* ignore */ }
+        this.cachedBlobUrl = null;
+        this.cachedBlobSrc = null;
+      }
+    }
+
+    _fetchAudioBlob(url) {
+      if (!url) return Promise.resolve(null);
+      if (url.startsWith('data:')) {
+        return Promise.resolve(Utils.dataUrlToBlob(url));
+      }
+      if (typeof GM_xmlhttpRequest === 'function') {
+        return new Promise((resolve) => {
+          try {
+            GM_xmlhttpRequest({
+              method: 'GET',
+              url,
+              responseType: 'blob',
+              timeout: 15000,
+              onload: (res) => {
+                const blob = res.response;
+                if (res.status >= 200 && res.status < 300 && blob instanceof Blob && blob.size > 0) {
+                  resolve(blob);
+                } else {
+                  resolve(null);
+                }
+              },
+              onerror: () => resolve(null),
+              ontimeout: () => resolve(null),
+            });
+          } catch {
+            resolve(null);
+          }
+        });
+      }
+      if (typeof fetch === 'function') {
+        return fetch(url)
+          .then((res) => (res.ok ? res.blob() : null))
+          .then((blob) => (blob instanceof Blob && blob.size > 0 ? blob : null))
+          .catch(() => null);
+      }
+      return Promise.resolve(null);
+    }
+
+    async _resolvePlayableSrc(src, cacheToIdb = false) {
+      if (this.cachedBlobUrl && this.cachedBlobSrc === src) {
+        return this.cachedBlobUrl;
+      }
+      if (this.storage) {
+        const cached = await this.storage.getCachedAudio(src);
+        if (cached?.blob instanceof Blob && cached.blob.size > 0) {
+          this._revokeCachedBlobUrl();
+          this.cachedBlobUrl = URL.createObjectURL(cached.blob);
+          this.cachedBlobSrc = src;
+          return this.cachedBlobUrl;
+        }
+        if (cacheToIdb) {
+          const blob = await this._fetchAudioBlob(src);
+          if (blob) {
+            await this.storage.saveCachedAudio(src, blob);
+            this._revokeCachedBlobUrl();
+            this.cachedBlobUrl = URL.createObjectURL(blob);
+            this.cachedBlobSrc = src;
+            return this.cachedBlobUrl;
+          }
+        }
+      }
+      return src;
+    }
+
+    play({ loop = true, testUrl = null, cacheToIdb = false, onStopped = null } = {}) {
       this.stop();
       const token = ++this.playToken;
       const option = this.getOption();
       const src = (testUrl !== null ? testUrl : option.riddleAudioUrl) || URLS.DEFAULT_RIDDLE_AUDIO;
       const volume = Utils.clamp((option.riddleAudioVolume ?? 85) / 100, 0, 1);
 
-      const audio = this._ensureHiddenAudioElement();
-      audio.controls = false;
-      audio.hidden = true;
-      audio.volume = volume;
-      audio.loop = Boolean(loop);
-      audio.currentTime = 0;
-
-      const handleError = () => {
-        if (!this.isPlaying || token !== this.playToken) return;
-        if (option.riddleFallbackBeep) {
-          this._startFallbackBeep(volume, loop, token);
-        }
-      };
-
-      audio.onerror = handleError;
-      audio.onended = () => {
-        if (token !== this.playToken) return;
-        if (!audio.loop) {
-          this.isPlaying = false;
-          if (onStopped) onStopped();
-        }
-      };
-
-      if (audio.src !== src) {
-        audio.src = src;
-      }
-
       this.isPlaying = true;
-      const playPromise = audio.play();
-      if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch((err) => {
-          // 若在播放啟動期間已呼叫 stop()（例如自動答題送出），忽略 AbortError 並禁止啟動備援蜂鳴
-          if (!this.isPlaying || token !== this.playToken || err?.name === 'AbortError') return;
-          console.warn(`[${SCRIPT_PREFIX}] Audio playback blocked or failed, trying fallback:`, err);
-          if (option.riddleFallbackBeep) {
-            this._startFallbackBeep(volume, loop, token);
-          }
-        });
-      }
-
       if (loop) {
         this._armAutoSilenceOnInteraction(onStopped, token);
       }
+
+      this._resolvePlayableSrc(src, cacheToIdb).then((playableSrc) => {
+        if (!this.isPlaying || token !== this.playToken) return;
+
+        const audio = this._ensureHiddenAudioElement();
+        audio.controls = false;
+        audio.hidden = true;
+        audio.volume = volume;
+        audio.loop = Boolean(loop);
+        audio.currentTime = 0;
+
+        const handleError = () => {
+          if (!this.isPlaying || token !== this.playToken) return;
+          if (option.riddleFallbackBeep) {
+            this._startFallbackBeep(volume, loop, token);
+          }
+        };
+
+        audio.onerror = handleError;
+        audio.onended = () => {
+          if (token !== this.playToken) return;
+          if (!audio.loop) {
+            this.isPlaying = false;
+            if (onStopped) onStopped();
+          }
+        };
+
+        if (audio.src !== playableSrc) {
+          audio.src = playableSrc;
+        }
+
+        const playPromise = audio.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+          playPromise.catch((err) => {
+            // 若在播放啟動期間已呼叫 stop()（例如自動答題送出），忽略 AbortError 並禁止啟動備援蜂鳴
+            if (!this.isPlaying || token !== this.playToken || err?.name === 'AbortError') return;
+            console.warn(`[${SCRIPT_PREFIX}] Audio playback blocked or failed, trying fallback:`, err);
+            if (option.riddleFallbackBeep) {
+              this._startFallbackBeep(volume, loop, token);
+            }
+          });
+        }
+      });
     }
 
     _startFallbackBeep(volume, loop, token = this.playToken) {
@@ -2691,6 +2820,7 @@
 
     destroy() {
       this.stop();
+      this._revokeCachedBlobUrl();
       if (this.unlockBinding) {
         this.unlockBinding.dispose();
         this.unlockBinding = null;
@@ -4987,6 +5117,7 @@
                   onClick: () => {
                     this.audioAlarm.play({
                       loop: false,
+                      cacheToIdb: true,
                       onStopped: () => this.updateRiddleView(this.riddleService.getState()),
                     });
                     this.updateRiddleView(this.riddleService.getState());
@@ -5633,7 +5764,7 @@
 
     const getOption = () => option;
     const keepAlive = new KeepAliveService();
-    const audioAlarm = new AudioAlarmController(getOption);
+    const audioAlarm = new AudioAlarmController(getOption, storage);
 
     let ui = null;
     let encounterService = null;
